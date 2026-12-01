@@ -219,6 +219,10 @@ export async function readActiveBookArchive(
 async function configuredBookBucket(): Promise<PrivateArchiveBucket | null> {
   try {
     const module = await import("cloudflare:workers");
+    // Mirroring may be running, but readers must remain on Postgres until
+    // a separately approved cutover is explicitly enabled.
+    if ((module.env as Record<string, unknown>)["R2_READER_CUTOVER_ENABLED"] !== "true")
+      return null;
     const candidate = (module.env as Record<string, unknown>)["SEEPARAH_BOOK_ARCHIVE"];
     if (!candidate || typeof candidate !== "object") return null;
     const bucket = candidate as Partial<PrivateArchiveBucket>;

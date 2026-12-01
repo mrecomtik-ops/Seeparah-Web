@@ -5,7 +5,7 @@
  */
 export type SeeparahCronTask =
   | "gutenberg-import" | "gutenberg-recovery" | "translations"
-  | "legacy-archive" | "cover-cache" | "catalogue-discovery"
+  | "legacy-archive" | "cover-cache" | "catalogue-discovery" | "r2-book-mirror"
   | "retention";
 
 export function seeparahScheduledTask(
@@ -13,7 +13,12 @@ export function seeparahScheduledTask(
 ): SeeparahCronTask | null {
   switch(cron){
     case "* * * * *": return "gutenberg-import";
-    case "*/2 * * * *": return "gutenberg-recovery";
+    case "*/2 * * * *":
+      // One half of the existing recovery slots privately mirrors already
+      // published books into R2, without adding a sixth Free-plan cron.
+      // The other half keeps interrupted import recovery intact.
+      return Math.floor(scheduledTime / 120000) % 2 === 0
+        ? "gutenberg-recovery" : "r2-book-mirror";
     case "*/3 * * * *": return "translations";
     case "*/5 * * * *": {
       const utc=new Date(scheduledTime);
