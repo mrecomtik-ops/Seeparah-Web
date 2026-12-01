@@ -89,17 +89,12 @@ async function runScheduledInterruptedGutenbergRecovery():Promise<void>{
  * importer must never starve the bounded legacy SHA-matching repair.
  * Disabling acquisition also disables this optional source-file fetcher.
  */
-async function runScheduledR2BookMirror(): Promise<void> {
+async function runScheduledR2BookMirror(env: unknown): Promise<void> {
   try {
     const { mirrorOnePublishedBookToR2 } = await import(
       "./lib/admin/r2-archive-mirror.server");
-    // Internal scheduled event only. Never expose an unauthenticated
-    // HTTP endpoint capable of copying, deleting or activating books.
-    await mirrorOnePublishedBookToR2WorkerEnv();
-    async function mirrorOnePublishedBookToR2WorkerEnv() {
-      const mod = await import("cloudflare:workers");
-      await mirrorOnePublishedBookToR2(mod.env);
-    }
+    // Only invoked by Cloudflare's internal cron; no HTTP endpoint.
+    await mirrorOnePublishedBookToR2(env);
   } catch (error) {
     console.error("[r2-mirror] safe scheduled migration failed",
       error instanceof Error ? error.message : "unknown");
@@ -294,7 +289,7 @@ export default {
         ctx.waitUntil(runScheduledInterruptedGutenbergRecovery());
         break;
       case "r2-book-mirror":
-        ctx.waitUntil(runScheduledR2BookMirror());
+        ctx.waitUntil(runScheduledR2BookMirror(env));
         break;
       case "translations":
         ctx.waitUntil(runScheduledTranslationWork());
