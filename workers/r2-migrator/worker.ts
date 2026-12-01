@@ -9,12 +9,19 @@ import {
   activateVerifiedBookArchive, writeVerifiedBookArchive,
   type ArchivedChunk, type EditionIdentity, type PrivateArchiveBucket,
 } from "../../src/lib/r2-book-archive.server";
+import {
+  R2StorageStoppedError,
+  R2_STOP_BYTES,
+  assertBucketHasCapacity,
+} from "../../src/lib/r2-storage-quota.server";
 
 interface Env {
   SEEPARAH_BOOK_ARCHIVE: PrivateArchiveBucket;
   SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
   MIGRATION_ADMIN_TOKEN: string;
+  R2_USAGE_API_TOKEN: string;
+  R2_ACCOUNT_ID: string;
 }
 type PublishedBook = {
   id: string; status: string; content_classification: string;
@@ -36,8 +43,10 @@ function reply(data: unknown, status = 200): Response {
 function isConfigured(env: Env): boolean {
   const bucket = env.SEEPARAH_BOOK_ARCHIVE as Partial<PrivateArchiveBucket> | undefined;
   return Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY &&
-    env.MIGRATION_ADMIN_TOKEN && bucket &&
-    typeof bucket.get === "function" && typeof bucket.put === "function");
+    env.MIGRATION_ADMIN_TOKEN && env.R2_USAGE_API_TOKEN &&
+    /^[a-f0-9]{32}$/iu.test(env.R2_ACCOUNT_ID) && bucket &&
+    typeof bucket.get === "function" && typeof bucket.put === "function" &&
+    typeof bucket.list === "function" && typeof bucket.delete === "function");
 }
 
 async function authorized(request: Request, env: Env): Promise<boolean> {
@@ -55,6 +64,108 @@ async function authorized(request: Request, env: Env): Promise<boolean> {
   let mismatch = 0;
   for (let index = 0; index < a.length; index++) mismatch |= a[index]! ^ b[index]!;
   return mismatch === 0;
+}
+
+/**
+ * Account-level preflight: refuse to use more than one R2 bucket because
+ * a single-bucket live scan cannot verify external uploads to other buckets.
+ * The Cloudflare account metrics endpoint can lag: a fresh bucket scan
+ * immediately before each PUT remains the authoritative byte counter.
+ *
+ * The R2_USAGE_API_TOKEN requires read-only R2 permission. No bearer token
+ * or metric contents are logged.
+ */
+async function checkedAccountR2Usage(env: Env): Promise<number> {
+  const base = "https://api.cloudflare.com/client/v4/accounts/" + env.R2_ACCOUNT_ID;
+  const headers = { authorization: "Bearer " + env.R2_USAGE_API_TOKEN };
+  const [bucketsResponse, metricsResponse] = await Promise.all([
+    fetch(base + "/r2/buckets", { headers, signal: AbortSignal.timeout(10_000) }),
+    fetch(base + "/r2/metrics", { headers, signal: AbortSignal.timeout(10_000) }),
+  ]);
+  if (!bucketsResponse.ok || !metricsResponse.ok) {
+    throw new R2StorageStoppedError("Cannot verify account-wide R2 storage; uploads stopped");
+  }
+  const bucketDoc: unknown = await bucketsResponse.json();
+  const metricsDoc: unknown = await metricsResponse.json();
+  if (!bucketDoc || !metricsDoc || typeof bucketDoc !== "object" ||
+      typeof metricsDoc !== "object") {
+    throw new R2StorageStoppedError("Invalid account-level R2 metrics; uploads stopped");
+  }
+  const bucketBody = bucketDoc as { success?: boolean; result?: { buckets?: Array<{
+    name?: string; storage_class?: string;
+  }> } };
+  const metricsBody = metricsDoc as { success?: boolean; result?: Record<string, unknown> };
+  if (bucketBody.success !== true || metricsBody.success !== true ||
+      bucketBody.result?.buckets?.length !== 1 ||
+      bucketBody.result.buckets[0]?.name !== "seeparah-book-archive" ||
+      bucketBody.result.buckets[0]?.storage_class !== "Standard") {
+    throw new R2StorageStoppedError(
+      "R2 account contains an unverified bucket or storage class; uploads stopped",
+    );
+  }
+  const metrics = metricsBody.result;
+  const standard = metrics?.["standard"] as Record<string, unknown> | undefined;
+  const infrequent = metrics?.["infrequentAccess"] as Record<string, unknown> | undefined;
+  if (!standard || !infrequent) {
+    throw new R2StorageStoppedError("R2 account usage totals missing; uploads stopped");
+  }
+  let total = 0;
+  for (const kind of ["standard", "infrequentAccess"] as const) {
+    const section = metrics?.[kind] as Record<string, unknown> | undefined;
+    for (const state of ["uploaded", "published"]) {
+      const item = section?.[state] as Record<string, unknown> | undefined;
+      const size = item?.["payloadSize"];
+      const metadataSize = item?.["metadataSize"];
+      const objects = item?.["objects"];
+      if (!Number.isSafeInteger(size) || !Number.isSafeInteger(metadataSize) ||
+          !Number.isSafeInteger(objects) || Number(size) < 0 ||
+          Number(metadataSize) < 0 || Number(objects) < 0) {
+        throw new R2StorageStoppedError("R2 usage counters invalid; uploads stopped");
+      }
+      if (kind === "infrequentAccess" && Number(objects) > 0) {
+        throw new R2StorageStoppedError(
+          "Infrequent Access is not included in Standard's free allowance; uploads stopped",
+        );
+      }
+      total += Number(size) + Number(metadataSize);
+    }
+  }
+  if (!Number.isSafeInteger(total) || total >= R2_STOP_BYTES) {
+    throw new R2StorageStoppedError("R2 account is at the 95% stop threshold");
+  }
+  return total;
+}
+
+/**
+ * R2 conditional-put lock serializes migration operations across Worker
+ * isolates. An interrupted upload leaves the lock in place and therefore
+ * FAILS CLOSED. Release it manually only after investigating the failed job.
+ */
+const R2_WRITER_LOCK = "book-text/_operator-upload-lock";
+async function withExclusiveR2Writer<T>(
+  bucket: PrivateArchiveBucket,
+  task: () => Promise<T>,
+): Promise<T> {
+  const nonce = crypto.randomUUID();
+  const acquired = await bucket.put(R2_WRITER_LOCK, nonce, {
+    onlyIf: { etagDoesNotMatch: "*" },
+  });
+  if (!acquired) {
+    throw new R2StorageStoppedError(
+      "Another R2 migration is active (or a stale lock requires review); uploads stopped",
+    );
+  }
+  try {
+    return await task();
+  } finally {
+    // If delete fails, the remaining lock blocks all new writes. Never
+    // unlock a different operation's nonce.
+    const current = await bucket.get(R2_WRITER_LOCK);
+    if (!current || await current.text() !== nonce) {
+      throw new R2StorageStoppedError("R2 migration lock ownership changed; manual review required");
+    }
+    await bucket.delete(R2_WRITER_LOCK);
+  }
 }
 
 async function supabaseRows(env: Env, table: string, query: URLSearchParams): Promise<unknown[]> {
@@ -158,30 +269,44 @@ export default {
     }
 
     try {
-      const book = await sourceBook(env, bookId);
-      const identity: EditionIdentity = {
-        bookId: book.id, language: book.source_language, sourceVersion: book.source_version,
-      };
-      const rows = await sourceChunks(env, book);
-      const proof = await writeVerifiedBookArchive(env.SEEPARAH_BOOK_ARCHIVE, identity, rows);
-      if (path === "/activate") {
-        if (input["approval"] !== "ACTIVATE_VERIFIED_R2_ARCHIVE" ||
-            input["expectedSha256"] !== proof.sha256) {
-          return reply({ error: "Explicit matching checksum and activation approval required" }, 409);
+      const accountBytes = await checkedAccountR2Usage(env);
+      // Before even acquiring the lock, reject at (or beyond) the 95%
+      // threshold, including reserve for the lock object.
+      await assertBucketHasCapacity(env.SEEPARAH_BOOK_ARCHIVE, 64, accountBytes);
+      return await withExclusiveR2Writer(env.SEEPARAH_BOOK_ARCHIVE, async () => {
+        const book = await sourceBook(env, bookId);
+        const identity: EditionIdentity = {
+          bookId: book.id, language: book.source_language, sourceVersion: book.source_version,
+        };
+        const rows = await sourceChunks(env, book);
+        // Recheck Cloudflare usage AFTER acquiring the lock and fetching
+        // the manuscript. An account/bucket error stops all writes.
+        const measuredBytes = await checkedAccountR2Usage(env);
+        const proof = await writeVerifiedBookArchive(
+          env.SEEPARAH_BOOK_ARCHIVE, identity, rows, measuredBytes,
+        );
+        if (path === "/activate") {
+          if (input["approval"] !== "ACTIVATE_VERIFIED_R2_ARCHIVE" ||
+              input["expectedSha256"] !== proof.sha256) {
+            return reply({ error: "Explicit matching checksum and activation approval required" }, 409);
+          }
+          await activateVerifiedBookArchive(
+            env.SEEPARAH_BOOK_ARCHIVE, identity, proof.sha256, measuredBytes,
+          );
         }
-        // The source was read again before activation, verifying that R2
-        // still agrees byte-for-byte with the published Postgres edition.
-        await activateVerifiedBookArchive(env.SEEPARAH_BOOK_ARCHIVE, identity, proof.sha256);
-      }
-      return reply({
-        bookId, sourceVersion: identity.sourceVersion, language: identity.language,
-        sha256: proof.sha256, chunkCount: proof.chunks,
-        archiveKey: proof.key, activated: path === "/activate",
+        return reply({
+          bookId, sourceVersion: identity.sourceVersion, language: identity.language,
+          sha256: proof.sha256, chunkCount: proof.chunks,
+          archiveKey: proof.key, activated: path === "/activate",
+        });
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown migration failure";
       console.error("[r2-migration] safe fail", bookId, message);
-      // Don't leak internal Supabase errors to unauthenticated callers.
+      if (error instanceof R2StorageStoppedError) {
+        return reply({ error: "R2 upload stopped by storage safety guard" }, 507);
+      }
+      // Never leak credentials or source text to the requesting client.
       return reply({ error: "R2 copy or validation failed; see Worker logs" }, 422);
     }
   },
