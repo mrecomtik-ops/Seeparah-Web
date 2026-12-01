@@ -78,27 +78,39 @@ async function authorized(request: Request, env: Env): Promise<boolean> {
 async function checkedAccountR2Usage(env: Env): Promise<number> {
   const base = "https://api.cloudflare.com/client/v4/accounts/" + env.R2_ACCOUNT_ID;
   const headers = { authorization: "Bearer " + env.R2_USAGE_API_TOKEN };
-  const [bucketsResponse, metricsResponse] = await Promise.all([
+  const [bucketsResponse, bucketDetailsResponse, metricsResponse] = await Promise.all([
     fetch(base + "/r2/buckets", { headers, signal: AbortSignal.timeout(10_000) }),
+    // The list endpoint returns only bucket names and creation dates. The
+    // Standard/InfrequentAccess default belongs to the bucket detail API.
+    fetch(base + "/r2/buckets/seeparah-book-archive", {
+      headers, signal: AbortSignal.timeout(10_000),
+    }),
     fetch(base + "/r2/metrics", { headers, signal: AbortSignal.timeout(10_000) }),
   ]);
-  if (!bucketsResponse.ok || !metricsResponse.ok) {
+  if (!bucketsResponse.ok || !bucketDetailsResponse.ok || !metricsResponse.ok) {
     throw new R2StorageStoppedError("Cannot verify account-wide R2 storage; uploads stopped");
   }
   const bucketDoc: unknown = await bucketsResponse.json();
+  const bucketDetailsDoc: unknown = await bucketDetailsResponse.json();
   const metricsDoc: unknown = await metricsResponse.json();
-  if (!bucketDoc || !metricsDoc || typeof bucketDoc !== "object" ||
+  if (!bucketDoc || !bucketDetailsDoc || !metricsDoc ||
+      typeof bucketDoc !== "object" || typeof bucketDetailsDoc !== "object" ||
       typeof metricsDoc !== "object") {
     throw new R2StorageStoppedError("Invalid account-level R2 metrics; uploads stopped");
   }
   const bucketBody = bucketDoc as { success?: boolean; result?: { buckets?: Array<{
-    name?: string; storage_class?: string;
+    name?: string;
   }> } };
+  const detailsBody = bucketDetailsDoc as { success?: boolean; result?: {
+    name?: string; storage_class?: string;
+  } };
   const metricsBody = metricsDoc as { success?: boolean; result?: Record<string, unknown> };
-  if (bucketBody.success !== true || metricsBody.success !== true ||
+  if (bucketBody.success !== true || detailsBody.success !== true ||
+      metricsBody.success !== true ||
       bucketBody.result?.buckets?.length !== 1 ||
       bucketBody.result.buckets[0]?.name !== "seeparah-book-archive" ||
-      bucketBody.result.buckets[0]?.storage_class !== "Standard") {
+      detailsBody.result?.name !== "seeparah-book-archive" ||
+      detailsBody.result?.storage_class !== "Standard") {
     throw new R2StorageStoppedError(
       "R2 account contains an unverified bucket or storage class; uploads stopped",
     );
