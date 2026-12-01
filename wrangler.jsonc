@@ -45,6 +45,12 @@
   // should stay available for manual/temporary QA, this has to be
   // explicit.
   "workers_dev": true,
+  // The private book archive supports read-only source copying from the
+  // existing authenticated scheduled Worker. No public bucket domain.
+  // Reader cutover is OFF unless explicitly enabled after separate QA.
+  "r2_buckets": [
+    { "binding": "SEEPARAH_BOOK_ARCHIVE", "bucket_name": "seeparah-book-archive" }
+  ],
 
   // Workers Free permits 5 Cron Triggers and only 50 external subrequests
   // per invocation. Each expression below generates a DISTINCT invocation;
