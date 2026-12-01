@@ -8,12 +8,23 @@ Production Supabase Free is read-only at ~1.57 GB of database content, with book
 
 The migration is **not** the same as automatically importing all 78,518 Gutenberg inventory records. Those are metadata candidates, not validated, rights-reviewed, complete Seeparah editions. Keep source authentication, rights checks, TOC quality and publication gates.
 
-## Prerequisite: owner activates R2
+## Activated R2 and 95% free-allowance cutoff (1 December 2026)
 
-- [ ] Owner enables R2 in **Seeparah** Cloudflare account (R2 API currently returns 403 code 10042: `Please enable R2 through the Cloudflare Dashboard`). Adding a payment method or accepting paid/usage-based terms is owner-only.
-- [ ] Owner checks the current free allowance, payment terms, usage alerts and any desired hard cost controls. A free allowance does not guarantee zero charges above it.
-- [ ] Create private Standard-class bucket named `seeparah-book-archive` with no public r2.dev access and no public/custom domain. Avoid lifecycle expiration on permanent source archives.
-- [ ] Add secrets to the **separate** `seeparah-r2-migrator` Worker: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and a long random `MIGRATION_ADMIN_TOKEN`. Never paste credentials into GitHub, logs or chat. Use `wrangler secret put` or Cloudflare's secure dashboard.
+- [x] Owner enabled R2 in Seeparah's connected Cloudflare account.
+- [x] Created private **Standard** bucket `seeparah-book-archive`; API confirmed r2.dev **disabled**, zero custom domains, and no other R2 buckets.
+- [x] Cloudflare account-level metrics currently report **0 bytes** across all classes and states (before any upload).
+- [x] Upload code now enforces **95%** of R2 Standard's published **10 GB-month free allowance**, i.e. a conservative `9,500,000,000`-byte instantaneous budget including reserved per-object metadata overhead. This is a *storage* policy, not a strict spending guarantee. If the next book or activation marker would reach or exceed the threshold, the Worker rejects the write. A failed, malformed, incomplete or excessively large usage scan also blocks writes.
+- [x] The Worker queries Cloudflare's **account-level** R2 bucket list and storage metrics before migration, requires only the dedicated Standard bucket and refuses Infrequent Access. It then counts **all objects** in that bucket, not just Seeparah book keys, immediately before each PUT. The live bucket count compensates for delayed Cloudflare account metrics. Concurrent migration requests are serialized by a conditional R2 lock. A crashed run leaves the lock in place (fail-closed).
+- [ ] The owner must set secure secrets for the separate Worker: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, long random `MIGRATION_ADMIN_TOKEN`, and a **read-only** Cloudflare `R2_USAGE_API_TOKEN` able to GET `/r2/buckets` and `/r2/metrics`. The Wrangler configuration carries `R2_ACCOUNT_ID` as nonsecret config. Do not expose these tokens in GitHub or browser JavaScript.
+- [ ] After verifying the secrets and account usage, deploy and separately test the migration Worker. **No secret, incomplete metrics, or a second bucket = no R2 uploads**.
+- [ ] Review Cloudflare Billing → Billable Usage and alerts. R2 free usage has three separate dimensions: **10 GB-month storage**, **1 million Class A**, and **10 million Class B** operations/month. The 95% byte guard does not cap API operation fees, other Cloudflare charges, or uploads performed outside this Worker. Check usage regularly, use serial imports, and keep the account to this single bucket unless the guard is redesigned.
+- [ ] Never manually clear the R2 lock merely to bypass storage restrictions. After an interrupted Worker, investigate it, verify no active upload and object integrity, then release the stale lock through an explicitly audited operator procedure.
+
+## Prerequisite: safe pilot deployment
+
+- [ ] Keep the bucket private. Avoid lifecycle expiration on permanent source archives.
+- [ ] Configure the separate `seeparah-r2-migrator` Worker secrets above. Never paste credentials into GitHub, logs or chat.
+
 - [ ] After bucket creation, deploy the separate Worker from `workers/r2-migrator/wrangler.jsonc`. This code deliberately has **no cron**; it only responds to authenticated POST requests.
 - [ ] Do not add a binding to the live `seeparah-web` configuration until pilot copies have passed tests. At pilot cutover, add `{ "binding": "SEEPARAH_BOOK_ARCHIVE", "bucket_name": "seeparah-book-archive" }` to `r2_buckets` in the **main** `wrangler.jsonc`, deploy and test on staging before production.
 
