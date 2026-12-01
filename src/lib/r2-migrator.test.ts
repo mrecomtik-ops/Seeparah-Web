@@ -47,15 +47,21 @@ function fixture() {
   return { objects, env };
 }
 
-function mockDatabase(status = "published") {
+function mockDatabase(status = "published", storageClass = "Standard") {
   vi.stubGlobal("fetch", vi.fn(async (value: URL) => {
     const url = new URL(value.toString());
     if (url.hostname === "api.cloudflare.com") {
       if (url.pathname.endsWith("/r2/buckets")) {
+        // The real Cloudflare list API deliberately omits storage_class.
         return Response.json({
-          success: true, result: { buckets: [{
-            name: "seeparah-book-archive", storage_class: "Standard",
-          }] },
+          success: true, result: { buckets: [{ name: "seeparah-book-archive" }] },
+        });
+      }
+      if (url.pathname.endsWith("/r2/buckets/seeparah-book-archive")) {
+        return Response.json({
+          success: true, result: {
+            name: "seeparah-book-archive", storage_class: storageClass,
+          },
         });
       }
       if (url.pathname.endsWith("/r2/metrics")) {
@@ -160,5 +166,15 @@ describe("R2 account-wide guard and migration locking", () => {
     const response = await migrator.fetch(request("/mirror", { bookId: id }), env);
     expect(response.status).toBe(507);
     expect(objects.get("book-text/_operator-upload-lock")).toBe("another-worker");
+  });
+});
+
+describe("R2 storage-class API verification", () => {
+  it("rejects bucket details with an unsupported storage class", async () => {
+    const { env, objects } = fixture();
+    mockDatabase("published", "InfrequentAccess");
+    const response = await migrator.fetch(request("/mirror", { bookId: id }), env);
+    expect(response.status).toBe(507);
+    expect(objects.size).toBe(0);
   });
 });
