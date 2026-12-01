@@ -7,6 +7,8 @@
  * activation marker switches a book/language/version to the R2 copy.
  * Absence of a marker always keeps the legacy Postgres reader operational.
  */
+import { assertBucketHasCapacity, type R2ListBucket } from "./r2-storage-quota.server";
+
 export const R2_BOOK_ARCHIVE_SCHEMA = "seeparah-book-chunks-v1" as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const SHA256 = /^[a-f0-9]{64}$/u;
@@ -28,13 +30,18 @@ export type ArchiveObject = {
   text(): Promise<string>;
   customMetadata?: Record<string, string>;
 };
-export type PrivateArchiveBucket = {
+export type PrivateArchiveBucket = R2ListBucket & {
   get(key: string): Promise<ArchiveObject | null>;
   put(
     key: string,
     value: string,
-    options?: { httpMetadata?: { contentType: string }; customMetadata?: Record<string, string> },
-  ): Promise<unknown>;
+    options?: {
+      httpMetadata?: { contentType: string };
+      customMetadata?: Record<string, string>;
+      onlyIf?: { etagDoesNotMatch: string };
+    },
+  ): Promise<unknown | null>;
+  delete(key: string): Promise<void>;
 };
 
 function verifiedIdentity(value: EditionIdentity) {
@@ -103,6 +110,7 @@ export async function writeVerifiedBookArchive(
   bucket: PrivateArchiveBucket,
   identity: EditionIdentity,
   rows: ArchivedChunk[],
+  accountReportedBytes = 0,
 ): Promise<{ key: string; sha256: string; chunks: number }> {
   const archive = parseBookArchive({
     schema: R2_BOOK_ARCHIVE_SCHEMA,
@@ -121,10 +129,19 @@ export async function writeVerifiedBookArchive(
     const priorHash = await archiveSha256(await previous.text());
     if (priorHash !== sha256) throw new Error("R2 archive already exists with different bytes");
   } else {
-    await bucket.put(key, payload, {
+    // Check a fresh, entire bucket listing before every immutable write.
+    // A bad/partial listing, non-Standard usage or >=95% budget fails closed.
+    await assertBucketHasCapacity(
+      bucket, new TextEncoder().encode(payload).byteLength, accountReportedBytes,
+    );
+    const inserted = await bucket.put(key, payload, {
       httpMetadata: { contentType: "application/json" },
       customMetadata: { sha256, schema: R2_BOOK_ARCHIVE_SCHEMA },
+      onlyIf: { etagDoesNotMatch: "*" },
     });
+    if (!inserted) {
+      throw new Error("R2 archive appeared concurrently; refusing unverified overwrite");
+    }
   }
   const check = await bucket.get(key);
   if (!check || await archiveSha256(await check.text()) !== sha256) {
@@ -138,6 +155,7 @@ export async function activateVerifiedBookArchive(
   bucket: PrivateArchiveBucket,
   identity: EditionIdentity,
   expectedSha256: string,
+  accountReportedBytes = 0,
 ): Promise<void> {
   if (!SHA256.test(expectedSha256)) throw new Error("Invalid expected SHA256");
   const object = await bucket.get(bookArchiveKey(identity));
@@ -157,9 +175,15 @@ export async function activateVerifiedBookArchive(
     }
     return;
   }
-  await bucket.put(markerKey, JSON.stringify({ sha256: expectedSha256 }), {
+  const markerBody = JSON.stringify({ sha256: expectedSha256 });
+  await assertBucketHasCapacity(
+    bucket, new TextEncoder().encode(markerBody).byteLength, accountReportedBytes,
+  );
+  const inserted = await bucket.put(markerKey, markerBody, {
     httpMetadata: { contentType: "application/json" },
+    onlyIf: { etagDoesNotMatch: "*" },
   });
+  if (!inserted) throw new Error("R2 activation marker appeared concurrently");
   const readback = await bucket.get(markerKey);
   if (!readback || JSON.parse(await readback.text()).sha256 !== expectedSha256) {
     throw new Error("R2 activation marker readback failed");
