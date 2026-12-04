@@ -4,6 +4,7 @@ import {
   assertD1CatalogCapacity,
   D1_CATALOG_BATCH_SIZE,
   D1_CATALOG_STOP_BYTES,
+  estimateD1BatchBytes,
 } from "./admin/gutenberg-d1-stage.server";
 
 const source = {
@@ -47,6 +48,12 @@ describe("Seeparah free D1 Gutenberg inventory staging", () => {
       {...source, gutenberg_id:2},
       {...source, gutenberg_id:1},
     ])).toThrow();
+  });
+
+  it("reserves 8x measured JSON bytes and a per-record floor", () => {
+    expect(estimateD1BatchBytes(50000, 10)).toBe(400000);
+    expect(estimateD1BatchBytes(200, 10)).toBe(20480);
+    expect(() => estimateD1BatchBytes(-1, 2)).toThrow();
   });
 
   it("stops before D1 reaches 95 percent of Free 500 MB", () => {
