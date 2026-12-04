@@ -132,7 +132,18 @@ async function runScheduledVerifiedCoverCache(): Promise<void> {
 /** Independent 75k+ Gutenberg metadata discovery. This NEVER changes a
  * book's publication, rights, edition, or reader source, and does not require
  * enabling the provenance-gated publication importer. */
-async function runScheduledGutenbergDiscovery(): Promise<void> {
+async function runScheduledGutenbergDiscovery(env: unknown): Promise<void> {
+  // While Supabase Free is read-only, keep a separate D1 metadata copy of
+  // the 78k official Gutenberg inventory. D1 copy is not publication.
+  // Avoid combining D1 writes with source discovery in one Free invocation.
+  try {
+    const { stageGutenbergCatalogOnce } = await import(
+      "./lib/admin/gutenberg-d1-stage.server");
+    if (await stageGutenbergCatalogOnce(env) === "copied") return;
+  } catch (error) {
+    console.error("[gutenberg-d1-stage] safe metadata checkpoint failed",
+      error instanceof Error ? error.message : "unknown");
+  }
   try {
     const { supabaseAdmin } = await import("./integrations/supabase/client.server");
     const client = supabaseAdmin as any;
@@ -301,7 +312,7 @@ export default {
         ctx.waitUntil(runScheduledVerifiedCoverCache());
         break;
       case "catalogue-discovery":
-        ctx.waitUntil(runScheduledGutenbergDiscovery());
+        ctx.waitUntil(runScheduledGutenbergDiscovery(env));
         break;
       case "retention":
         ctx.waitUntil(import("./lib/platform-usage.server")
