@@ -51,6 +51,15 @@
   "r2_buckets": [
     { "binding": "SEEPARAH_BOOK_ARCHIVE", "bucket_name": "seeparah-book-archive" }
   ],
+  // Isolated free D1 *staging catalogue* of official Gutenberg metadata.
+  // Nothing here can make a book published or alter the live Supabase reader.
+  "d1_databases": [
+    {
+      "binding": "SEEPARAH_GUTENBERG_CATALOG",
+      "database_name": "seeparah-gutenberg-catalog",
+      "database_id": "174252dd-f163-4ef1-9678-d9c38d0f8138"
+    }
+  ],
 
   // Workers Free permits 5 Cron Triggers and only 50 external subrequests
   // per invocation. Each expression below generates a DISTINCT invocation;
