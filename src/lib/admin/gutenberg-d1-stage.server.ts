@@ -12,6 +12,24 @@
 export const D1_CATALOG_BATCH_SIZE = 250;
 export const D1_CATALOG_FREE_BYTES = 500_000_000;
 export const D1_CATALOG_STOP_BYTES = 475_000_000;
+/**
+ * D1's query API rejects PRAGMA page_count/page_size with SQLITE_AUTH.
+ * Maintain a transactionally committed conservative budget instead:
+ * 8x actual incoming JSON bytes, at least 2,048 bytes per new source row.
+ * This is NOT a provider-reported disk size. Pause and inspect real D1
+ * metrics periodically; never represent the estimate as exact usage.
+ */
+export const D1_CATALOG_JSON_MULTIPLIER = 8;
+export const D1_CATALOG_RECORD_MINIMUM_BYTES = 2048;
+
+export function estimateD1BatchBytes(jsonBytes: number, rows: number): number {
+  if (!Number.isSafeInteger(jsonBytes) || jsonBytes < 0 ||
+      !Number.isSafeInteger(rows) || rows < 0) {
+    throw new Error("Invalid source batch size; D1 staging paused");
+  }
+  return Math.max(jsonBytes * D1_CATALOG_JSON_MULTIPLIER,
+    rows * D1_CATALOG_RECORD_MINIMUM_BYTES);
+}
 
 interface D1Statement {
   bind(...args: (string | number | null)[]): D1Statement;
@@ -39,6 +57,7 @@ type SourceRow = {
 type ControlRow = {
   last_checked_id: number;
   paused: number;
+  estimated_storage_bytes: number;
 };
 
 const SQL_COPY = `INSERT OR IGNORE INTO gutenberg_catalog_sources (
@@ -96,14 +115,13 @@ export function prepareD1CatalogBatch(rows: SourceRow[]): D1CopyRecord[] {
 }
 
 export function assertD1CatalogCapacity(
-  usedBytes: number,
-  jsonBytes: number,
+  estimatedUsedBytes: number,
+  budgetBytes: number,
 ): void {
-  if (!Number.isSafeInteger(usedBytes) || usedBytes < 0 ||
-      !Number.isSafeInteger(jsonBytes) || jsonBytes < 0 ||
-      // Reserve 3x for indexes, SQLite pages and WAL during upsert.
-      usedBytes + jsonBytes * 3 >= D1_CATALOG_STOP_BYTES) {
-    throw new Error("D1 catalogue storage unverified or exceeds 95% stop threshold");
+  if (!Number.isSafeInteger(estimatedUsedBytes) || estimatedUsedBytes < 0 ||
+      !Number.isSafeInteger(budgetBytes) || budgetBytes < 0 ||
+      estimatedUsedBytes + budgetBytes >= D1_CATALOG_STOP_BYTES) {
+    throw new Error("D1 catalogue budget unverified or exceeds conservative 95% stop threshold");
   }
 }
 
@@ -116,24 +134,20 @@ export async function stageGutenbergCatalogOnce(env: unknown): Promise<
       typeof binding.batch !== "function") return "not_configured";
 
   const row = await binding.prepare(
-    "SELECT last_checked_id,paused FROM gutenberg_catalog_pipeline_state WHERE id=1"
+    "SELECT last_checked_id,paused,estimated_storage_bytes FROM gutenberg_catalog_pipeline_state WHERE id=1"
   ).first<ControlRow>();
   if (!row || !Number.isSafeInteger(row.last_checked_id) ||
-      row.last_checked_id < 0 || (row.paused !== 0 && row.paused !== 1)) {
+      row.last_checked_id < 0 || (row.paused !== 0 && row.paused !== 1) ||
+      !Number.isSafeInteger(row.estimated_storage_bytes) ||
+      row.estimated_storage_bytes < 0) {
     throw new Error("D1 catalogue cursor invalid: stage paused");
   }
   if (row.paused === 1) return "paused";
 
-  const [pages, size] = await Promise.all([
-    binding.prepare("PRAGMA page_count").first<{ page_count: number }>(),
-    binding.prepare("PRAGMA page_size").first<{ page_size: number }>(),
-  ]);
-  if (!pages || !size || !Number.isSafeInteger(pages.page_count) ||
-      !Number.isSafeInteger(size.page_size)) {
-    throw new Error("D1 catalogue size metrics unavailable; no writes");
-  }
-  const usedBytes = pages.page_count * size.page_size;
-  assertD1CatalogCapacity(usedBytes, 0);
+  // D1 intentionally forbids file-size PRAGMA in binding/REST queries.
+  // A persisted, over-estimated write budget is transactionally updated
+  // with every batch and is bounded below the published Free size limit.
+  assertD1CatalogCapacity(row.estimated_storage_bytes, 0);
 
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const db = supabaseAdmin as any;
@@ -159,15 +173,19 @@ export async function stageGutenbergCatalogOnce(env: unknown): Promise<
 
   const normalized = prepareD1CatalogBatch(data as SourceRow[]);
   const json = JSON.stringify(normalized);
-  assertD1CatalogCapacity(usedBytes, new TextEncoder().encode(json).byteLength);
+  const reservedBytes = estimateD1BatchBytes(
+    new TextEncoder().encode(json).byteLength, normalized.length);
+  assertD1CatalogCapacity(row.estimated_storage_bytes, reservedBytes);
   const lastId = normalized[normalized.length - 1]!.id;
   // D1 batch() commits both statements atomically; never skip an item if
   // the corresponding metadata insert fails.
   const results = await binding.batch([
     binding.prepare(SQL_COPY).bind(json),
     binding.prepare(`UPDATE gutenberg_catalog_pipeline_state
-      SET last_checked_id=?,updated_at=CURRENT_TIMESTAMP,last_error=NULL WHERE id=1 AND paused=0`)
-      .bind(lastId),
+      SET last_checked_id=?,estimated_storage_bytes=estimated_storage_bytes+?,
+      updated_at=CURRENT_TIMESTAMP,last_error=NULL
+      WHERE id=1 AND paused=0 AND last_checked_id<?`)
+      .bind(lastId, reservedBytes, lastId),
   ]);
   if (!Array.isArray(results) || results.length !== 2 ||
       results.some((result) => result.success !== true)) {

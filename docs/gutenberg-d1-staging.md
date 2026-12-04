@@ -20,7 +20,7 @@ The D1 schema enforces that `gutenberg_published_editions.publication_status='pu
 - D1 copies with **one bound JSON parameter** and `json_each(?)`; title/author strings are never interpolated into SQL.
 - The Supabase query is SELECT-only. D1 `batch()` ensures that a source insert and the progress cursor update succeed or fail together.
 - D1 starts **paused**, and the binding must be present and CI green before unpausing. The existing 50-record direct pilot was copied successfully and verified separately.
-- D1 storage automatically stops before **475,000,000 bytes (95% of the 500 MB Free database limit)**, with an extra 3x estimate for new rows/indexes.
+- **Important D1 size correction:** the D1 REST/Workers query engine rejects `PRAGMA page_count` and `PRAGMA page_size` with `SQLITE_AUTH`. The staging job does not use them. Instead the D1 cursor includes `estimated_storage_bytes` and every batch reserves **8x its UTF-8 JSON bytes, at least 2 KB per row**, committed atomically with the cursor. The estimated budget stops at **475,000,000 bytes** (95% of D1 Free's 500 MB per-database limit), but it is intentionally conservative, **not exact provider-reported usage**. Monitor the actual D1 database size through the Cloudflare dashboard/API, and pause earlier if reported disk usage approaches the free allowance.
 - Re-run is safe: INSERT OR IGNORE on immutable Gutenberg identity. The existing 50-record pilot will be reprocessed without duplicate rows.
 - Every previously verified rights hold remains a hold. Unknown/unreviewed material remains unreviewed, never silently accepted.
 - The R2 user-defined stop at **9,500,000,000 bytes** remains separate and unchanged.
