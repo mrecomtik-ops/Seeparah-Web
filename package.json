@@ -18,7 +18,8 @@
     "cf-typegen": "wrangler types"
   },
   "overrides": {
-    "rolldown": "1.2.1"
+    "rolldown": "1.2.1",
+    "ws": "^8.23.1"
   },
   "dependencies": {
     "@google/genai": "^2.22.0",

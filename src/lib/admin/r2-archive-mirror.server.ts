@@ -23,6 +23,9 @@ const CURSOR_KEY = "book-text/migration/cursor-v1.json";
 const LOCK_KEY = "book-text/_operator-upload-lock";
 const MAX_CHUNKS = 500;
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+/** Workers Free external subrequest budget is finite. Three editions, each
+ * with a durable checkpoint, leave headroom for every hash and quota check. */
+export const MAX_MIRROR_BOOKS_PER_TICK = 3;
 
 type StoredProgress = {
   schema: "seeparah-r2-mirror-progress-v1";
@@ -134,12 +137,13 @@ export async function mirrorOnePublishedBookToR2(env: unknown): Promise<void> {
     console.warn("[r2-mirror] private bucket not bound; no writes");
     return;
   }
-  await withExclusiveMirror(bucket, async () => {
+  for (let attempt = 0; attempt < MAX_MIRROR_BOOKS_PER_TICK; attempt++) {
+    const processed = await withExclusiveMirror(bucket, async (): Promise<boolean> => {
     const marker = await bucket.get(CURSOR_KEY);
     const progress = marker
       ? safeMirrorProgress(JSON.parse(await marker.text()))
       : { ...INITIAL_PROGRESS };
-    if (progress.complete) return;
+    if (progress.complete) return false;
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const db = supabaseAdmin as any;
@@ -153,7 +157,7 @@ export async function mirrorOnePublishedBookToR2(env: unknown): Promise<void> {
     if (bookError) throw new Error("R2 mirror library cursor query: " + bookError.message);
     if (!book) {
       await saveProgress(bucket, { ...progress, complete: true });
-      return;
+      return false;
     }
     const candidate = book as BookCandidate;
     const next = { ...progress, lastBookId: candidate.id };
@@ -163,7 +167,7 @@ export async function mirrorOnePublishedBookToR2(env: unknown): Promise<void> {
       !Number.isSafeInteger(candidate.source_version)) {
       // Skip and report as unmigrated; never change published content.
       await saveProgress(bucket, { ...next, skipped: next.skipped + 1 });
-      return;
+      return true;
     }
     const { data, error } = await db.from("book_chunks")
       .select("chunk_index,content")
@@ -183,7 +187,7 @@ export async function mirrorOnePublishedBookToR2(env: unknown): Promise<void> {
       console.warn("[r2-mirror] source failed completeness, skipped book", candidate.id,
         sourceError instanceof Error ? sourceError.message : "unknown");
       await saveProgress(bucket, { ...next, skipped: next.skipped + 1 });
-      return;
+      return true;
     }
     const proof = await writeVerifiedBookArchive(bucket, {
       bookId: candidate.id, language: candidate.source_language,
@@ -192,5 +196,8 @@ export async function mirrorOnePublishedBookToR2(env: unknown): Promise<void> {
     await saveProgress(bucket, { ...next, mirrored: next.mirrored + 1 });
     console.log("[r2-mirror] hash-verified published edition", candidate.id,
       proof.chunks, proof.sha256.slice(0, 12));
-  });
+    return true;
+    });
+    if (!processed) break;
+  }
 }

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  INITIAL_PROGRESS, safeMirrorProgress, validateMirrorChunks,
+  INITIAL_PROGRESS, safeMirrorProgress, validateMirrorChunks, MAX_MIRROR_BOOKS_PER_TICK,
 } from "./admin/r2-archive-mirror.server";
 
 describe("R2 scheduled archive safety gates", () => {
+  it("caps each cron to three books within the Free plan request budget", () => {
+    expect(MAX_MIRROR_BOOKS_PER_TICK).toBe(3);
+  });
+
   it("accepts only a cursor with a valid UUID and bounded counters", () => {
     expect(safeMirrorProgress(INITIAL_PROGRESS)).toEqual(INITIAL_PROGRESS);
     const advanced={...INITIAL_PROGRESS,
