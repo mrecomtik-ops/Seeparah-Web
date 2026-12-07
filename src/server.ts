@@ -247,7 +247,18 @@ export default {
       }
       if (url.pathname === "/api/gutenberg-catalog.json") {
         const { serveGutenbergCatalog } = await import("./lib/gutenberg-catalog-public.server");
-        return withSecurityHeaders(await serveGutenbergCatalog(request));
+        return withSecurityHeaders(await serveGutenbergCatalog(request, env));
+      }
+      const verifiedEdition = /^\/api\/gutenberg\/verified\/([1-9][0-9]{0,6})$/.exec(url.pathname);
+      if (verifiedEdition) {
+        const { serveVerifiedGutenbergBook } = await import("./lib/gutenberg-r2-reader.server");
+        return withSecurityHeaders(await serveVerifiedGutenbergBook(
+          request, env, verifiedEdition[1]!,
+        ));
+      }
+      if (url.pathname === "/api/gutenberg/verified-count") {
+        const { serveD1PublishedCount } = await import("./lib/gutenberg-r2-reader.server");
+        return withSecurityHeaders(await serveD1PublishedCount(env));
       }
       if (url.pathname === "/api/catalog-qa-public.json") {
         const { servePublicCatalogQa } = await import("./lib/catalog-qa-public.server");
