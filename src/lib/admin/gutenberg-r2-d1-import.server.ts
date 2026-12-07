@@ -115,7 +115,10 @@ export function sliceGutenbergExactText(body: string): ArchivedChunk[] {
 }
 
 async function sha256Bytes(bytes: Uint8Array): Promise<string> {
-  const digest=await crypto.subtle.digest("SHA-256",bytes);
+  // DOM SubtleCrypto expects an ArrayBuffer, not a possibly shared view.
+  const exact=new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(exact).set(bytes);
+  const digest=await crypto.subtle.digest("SHA-256",exact);
   return Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,"0")).join("");
 }
 
