@@ -28,7 +28,26 @@ async function runScheduledTranslationWork() {
  * when editorial operations have paused the importer. This is a cheap,
  * fail-closed DB gate: it never re-enables acquisition or skips any content,
  * provenance or rights validation when the importer is later resumed. */
-async function runScheduledGutenbergWork(): Promise<void> {
+async function runScheduledGutenbergWork(env: unknown): Promise<void> {
+  // A new source can be published even while Supabase Free is read-only:
+  // its full manuscript goes to private R2, reviewed metadata to D1.
+  // No rights determination is inferred from mere catalogue presence.
+  try {
+    const { importOneVerifiedGutenbergToR2D1 } = await import(
+      "./lib/admin/gutenberg-r2-d1-import.server");
+    const result = await importOneVerifiedGutenbergToR2D1(env);
+    if (result === "published") {
+      console.log("[gutenberg] verified R2+D1 publication succeeded");
+    }
+    // Legacy Supabase importer is explicitly disabled while the database
+    // is over its Free disk limit. Re-enable only after disk recovery and QA.
+    if ((env as Record<string, unknown> | null)
+      ?.["SEEPARAH_LEGACY_GUTENBERG_IMPORT_ENABLED"] !== "true") return;
+  } catch (error) {
+    console.error("[gutenberg] verified R2+D1 import failed",
+      error instanceof Error ? error.message : "unknown");
+    return; // Fail closed; never bypass the D1/R2 review gate.
+  }
   try {
     const { supabaseAdmin } = await import("./integrations/supabase/client.server");
     // The importer settings table was added after the generated public
@@ -247,7 +266,18 @@ export default {
       }
       if (url.pathname === "/api/gutenberg-catalog.json") {
         const { serveGutenbergCatalog } = await import("./lib/gutenberg-catalog-public.server");
-        return withSecurityHeaders(await serveGutenbergCatalog(request));
+        return withSecurityHeaders(await serveGutenbergCatalog(request, env));
+      }
+      const verifiedEdition = /^\/api\/gutenberg\/verified\/([1-9][0-9]{0,6})$/.exec(url.pathname);
+      if (verifiedEdition) {
+        const { serveVerifiedGutenbergBook } = await import("./lib/gutenberg-r2-reader.server");
+        return withSecurityHeaders(await serveVerifiedGutenbergBook(
+          request, env, verifiedEdition[1]!,
+        ));
+      }
+      if (url.pathname === "/api/gutenberg/verified-count") {
+        const { serveD1PublishedCount } = await import("./lib/gutenberg-r2-reader.server");
+        return withSecurityHeaders(await serveD1PublishedCount(env));
       }
       if (url.pathname === "/api/catalog-qa-public.json") {
         const { servePublicCatalogQa } = await import("./lib/catalog-qa-public.server");
@@ -294,7 +324,7 @@ export default {
     const task=seeparahScheduledTask(controller.cron,controller.scheduledTime);
     switch(task){
       case "gutenberg-import":
-        ctx.waitUntil(runScheduledGutenbergWork());
+        ctx.waitUntil(runScheduledGutenbergWork(env));
         break;
       case "gutenberg-recovery":
         ctx.waitUntil(runScheduledInterruptedGutenbergRecovery());

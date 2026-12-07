@@ -54,7 +54,7 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
-export async function serveGutenbergCatalog(request: Request): Promise<Response> {
+export async function serveGutenbergCatalog(request: Request, env?: unknown): Promise<Response> {
   let filters: ReturnType<typeof parseGutenbergCatalogQuery>;
   try {
     filters = parseGutenbergCatalogQuery(new URL(request.url).searchParams);
@@ -103,6 +103,17 @@ export async function serveGutenbergCatalog(request: Request): Promise<Response>
       if (book.source_scan_id) hosted.set(book.source_scan_id, book.id);
     }
   }
+  // Additional Gutenberg D1 editions are independently published only after
+  // verified rights and checksum-backed R2 storage. Missing D1 must never
+  // hide or disrupt the existing public Supabase catalogue.
+  let d1Published = new Set<number>();
+  try {
+    const { listD1HostedIds } = await import("./gutenberg-r2-reader.server");
+    d1Published = await listD1HostedIds(entries.map(item => item.gutenberg_id), env);
+  } catch (error) {
+    console.warn("[gutenberg-catalog] optional D1 published lookup unavailable",
+      error instanceof Error ? error.message : "unknown");
+  }
   return json({
     page: filters.page,
     pageSize: GUTENBERG_CATALOG_PAGE_SIZE,
@@ -116,6 +127,7 @@ export async function serveGutenbergCatalog(request: Request): Promise<Response>
       issued: item.catalog_issued,
       subjects: item.subjects,
       seeparahBookId: hosted.get("gutenberg:" + item.gutenberg_id) ?? null,
+      d1BookId: d1Published.has(item.gutenberg_id) ? String(item.gutenberg_id) : null,
     })),
   });
 }

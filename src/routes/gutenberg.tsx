@@ -11,6 +11,7 @@ type GutenbergRow = {
   issued: string | null;
   subjects: string | null;
   seeparahBookId: string | null;
+  d1BookId: string | null;
 };
 type CatalogPage = {
   page: number;
@@ -153,7 +154,7 @@ function GutenbergCatalogPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs text-muted-foreground">Gutenberg #{book.id}</span>
                     <span className="rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground">
-                      {book.seeparahBookId ? "Read on Seeparah" : "Source catalogue"}
+                      {book.seeparahBookId || book.d1BookId ? "Read on Seeparah" : "Source catalogue"}
                     </span>
                   </div>
                   <h3 className="font-display text-xl font-semibold break-words">{book.title}</h3>
@@ -166,6 +167,12 @@ function GutenbergCatalogPage() {
                   <div className="mt-auto flex flex-wrap gap-2 pt-2">
                     {book.seeparahBookId && (
                       <a href={"/read/" + encodeURIComponent(book.seeparahBookId)}
+                        className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:opacity-90">
+                        <BookOpen className="h-4 w-4" aria-hidden="true" /> Read here
+                      </a>
+                    )}
+                    {!book.seeparahBookId && book.d1BookId && (
+                      <a href={"/gutenberg/read/" + encodeURIComponent(book.d1BookId)}
                         className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:opacity-90">
                         <BookOpen className="h-4 w-4" aria-hidden="true" /> Read here
                       </a>
