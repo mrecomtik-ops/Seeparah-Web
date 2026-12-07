@@ -249,7 +249,7 @@ export async function importOneVerifiedGutenbergToR2D1(
     // public edition and publisher checkpoint atomically; a failed batch
     // keeps the candidate eligible for a safe retry of immutable R2 objects.
     const publication=await db.batch([
-      db.prepare(`INSERT OR IGNORE INTO gutenberg_published_editions
+      db.prepare(`INSERT INTO gutenberg_published_editions
         (gutenberg_id,language,edition_version,publication_status,rights_status,
          rights_evidence,r2_object_key,raw_sha256,content_format,raw_byte_count,
          chunk_count,content_verified_at,published_at,source_sha256,
