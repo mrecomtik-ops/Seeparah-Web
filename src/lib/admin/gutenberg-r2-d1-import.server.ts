@@ -93,9 +93,20 @@ export function sliceGutenbergExactText(body: string): ArchivedChunk[] {
   const chunks: ArchivedChunk[]=[];
   // Content is never normalized, dropped, re-spaced, or invented.
   // Each page is an exact consecutive UTF-16 slice of the source body.
-  for(let i=0;i<body.length;i+=PAGE_CHARS){
-    chunks.push({chunk_index:chunks.length,content:body.slice(i,i+PAGE_CHARS)});
+  for(let i=0;i<body.length;){
+    let end=Math.min(i+PAGE_CHARS,body.length);
+    // Never split a UTF-16 surrogate pair across reader pages. The
+    // concatenated source stays byte-for-byte identical in UTF-8.
+    if(end<body.length){
+      const before=body.charCodeAt(end-1);
+      const after=body.charCodeAt(end);
+      if(before>=0xD800&&before<=0xDBFF&&after>=0xDC00&&after<=0xDFFF)
+        end--;
+    }
+    if(end<=i)throw new Error("Could not create a lossless Unicode page");
+    chunks.push({chunk_index:chunks.length,content:body.slice(i,end)});
     if(chunks.length>MAX_CHUNKS)throw new Error("Gutenberg book exceeds bounded chunk limit");
+    i=end;
   }
   if(chunks.map(c=>c.content).join("")!==body){
     throw new Error("Gutenberg lossless chunk reconstruction failed");
