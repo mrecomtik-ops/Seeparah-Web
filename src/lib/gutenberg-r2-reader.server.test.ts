@@ -29,7 +29,7 @@ describe("Gutenberg D1/R2 reader publication gating", () => {
   it("refuses missing rights proof, invalid hash, oversized or inconsistent archive details", () => {
     expect(eligibleD1Publication({...approved, rights_evidence: ""})).toBe(false);
     expect(eligibleD1Publication({...approved, raw_sha256:"deadbeef"})).toBe(false);
-    expect(eligibleD1Publication({...approved, content_format: "gzip-v1"} as typeof approved)).toBe(false);
+    expect(eligibleD1Publication({...approved, content_format: "gzip-v1"} as unknown as Parameters<typeof eligibleD1Publication>[0])).toBe(false);
     expect(eligibleD1Publication({...approved, raw_byte_count:26*1024*1024})).toBe(false);
     expect(eligibleD1Publication({...approved, chunk_count:0})).toBe(false);
     expect(eligibleD1Publication({...approved, r2_object_key:"https://public.example.com/a.txt"})).toBe(false);
