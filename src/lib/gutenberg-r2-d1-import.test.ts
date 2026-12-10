@@ -11,6 +11,7 @@ const approved={
   rights_status:"verified",
   rights_evidence:"Original 1776 U.S. document; the exact Gutenberg #1 edition is public domain in the USA.",
   original_publication_year:1776,
+  author_death_year:1826,
 };
 
 describe("Gutenberg Free R2+D1 importer safety",()=>{
@@ -19,7 +20,11 @@ describe("Gutenberg Free R2+D1 importer safety",()=>{
     expect(()=>validateD1SourceCandidate({...approved,rights_status:"unreviewed"})).toThrow();
     expect(()=>validateD1SourceCandidate({...approved,rights_evidence:""})).toThrow();
     expect(()=>validateD1SourceCandidate({...approved,source_catalog_url:"https://other.example/feed"})).toThrow();
-    expect(()=>validateD1SourceCandidate({...approved,original_publication_year:null})).toThrow();
+    // A verified old author may lack an independently sourced first-print
+    // year. Preserve NULL rather than inventing a false publication year.
+    expect(()=>validateD1SourceCandidate({...approved,original_publication_year:null})).not.toThrow();
+    expect(()=>validateD1SourceCandidate({...approved,author_death_year:null})).toThrow();
+    expect(()=>validateD1SourceCandidate({...approved,author_death_year:1970})).toThrow();
     expect(()=>validateD1SourceCandidate({...approved,languages:'["fr"]'})).toThrow();
     expect(()=>validateD1SourceCandidate({...approved,gutenberg_id:-1})).toThrow();
   });
