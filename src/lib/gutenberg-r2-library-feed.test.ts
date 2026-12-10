@@ -20,7 +20,7 @@ describe("Seeparah main library Gutenberg R2/D1 publications feed",()=>{
       },
     };
     const response=await serveD1PublishedRecent({SEEPARAH_GUTENBERG_CATALOG:fakeDb});
-    const value=await response.json() as Record<string,any>;
+    const value=await response.json() as {total:number;items:Array<{id:number}>};
     expect(response.status).toBe(200);
     expect(value.total).toBe(3);
     expect(value.items).toHaveLength(1);
