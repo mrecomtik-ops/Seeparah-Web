@@ -140,21 +140,21 @@ export function verifyClassicFromOfficialRdf(
   if(source.rights_status!=="unreviewed"||source.languages!=='["en"]' ||
      source.source_type!=="Text"||source.source_catalog_url!==CATALOG_URL||
      source.authors.includes(";") ||
-     /\\b(?:translator|illustrator|editor|translated by|adapted by)\\b/iu.test(source.authors) ||
-     /\\b(?:translated by|english translation|translated from|modern edition|adapted by)\\b/iu.test(source.title)){
+     /\b(?:translator|illustrator|editor|translated by|adapted by)\b/iu.test(source.authors) ||
+     /\b(?:translated by|english translation|translated from|modern edition|adapted by)\b/iu.test(source.title)){
     return {decision:"hold",reason:"Original-language or source catalogue provenance ambiguous"};
   }
-  const ebooks=[...rdf.matchAll(/<pgterms:ebook\\b([^>]*)>([\\s\\S]*?)<\\/pgterms:ebook\\s*>/giu)]
-    .filter(match=>Number(/\\brdf:about\\s*=\\s*["']ebooks\\/(\\d+)["']/iu.exec(match[1]??"")?.[1])===source.gutenberg_id);
+  const ebooks=[...rdf.matchAll(/<pgterms:ebook\b([^>]*)>([\s\S]*?)<\/pgterms:ebook\s*>/giu)]
+    .filter(match=>Number(/\brdf:about\s*=\s*["']ebooks\/(\d+)["']/iu.exec(match[1]??"")?.[1])===source.gutenberg_id);
   if(ebooks.length!==1){
     return {decision:"hold",reason:"Exact-ID official RDF ebook is missing or duplicated"};
   }
   const xml=ebooks[0]?.[2]??"";
-  if(/<marcrel:[a-z]+\\b/iu.test(xml)){
+  if(/<marcrel:[a-z]+\b/iu.test(xml)){
     return {decision:"hold",reason:"Additional editor, translator or other contributor appears in official RDF"};
   }
   const decode=(raw:string):string|null=>{
-    const replaced=raw.replace(/&(?:(amp|lt|gt|quot|apos)|#(\\d+)|#x([0-9a-f]+));/giu,
+    const replaced=raw.replace(/&(?:(amp|lt|gt|quot|apos)|#(\d+)|#x([0-9a-f]+));/giu,
       (_all,named:unknown,decimal:unknown,hex:unknown)=>{
         const entities:Record<string,string>={amp:"&",lt:"<",gt:">",quot:'"',apos:"'"};
         if(typeof named==="string")return entities[named.toLowerCase()]??"";
@@ -164,25 +164,25 @@ export function verifyClassicFromOfficialRdf(
       });
     return /&(?:#|[a-z])/iu.test(replaced)?null:replaced.trim();
   };
-  const title=decode(/<dcterms:title\\b[^>]*>([\\s\\S]*?)<\\/dcterms:title\\s*>/iu.exec(xml)?.[1]??"");
-  const creators=[...xml.matchAll(/<dcterms:creator\\b[^>]*>([\\s\\S]*?)<\\/dcterms:creator\\s*>/giu)];
+  const title=decode(/<dcterms:title\b[^>]*>([\s\S]*?)<\/dcterms:title\s*>/iu.exec(xml)?.[1]??"");
+  const creators=[...xml.matchAll(/<dcterms:creator\b[^>]*>([\s\S]*?)<\/dcterms:creator\s*>/giu)];
   if(!title||creators.length!==1||normalizeSourceIdentity(title)!==normalizeSourceIdentity(source.title)){
     return {decision:"hold",reason:"Official RDF title or unique original creator missing/mismatched"};
   }
   const creator=creators[0]?.[1]??"";
-  const name=decode(/<pgterms:name\\b[^>]*>([\\s\\S]*?)<\\/pgterms:name\\s*>/iu.exec(creator)?.[1]??"");
-  const yearText=/<pgterms:deathdate\\b[^>]*>(\\d{4})<\\/pgterms:deathdate\\s*>/iu.exec(creator)?.[1];
+  const name=decode(/<pgterms:name\b[^>]*>([\s\S]*?)<\/pgterms:name\s*>/iu.exec(creator)?.[1]??"");
+  const yearText=/<pgterms:deathdate\b[^>]*>(\d{4})<\/pgterms:deathdate\s*>/iu.exec(creator)?.[1];
   const death=Number(yearText);
-  const csvDeath=Number(source.authors.match(/(1[4-9][0-9]{2})\\s*$/u)?.[1]);
-  const csvAuthor=source.authors.replace(/,\\s*(?:1[4-9]\\d{2})\\s*-\\s*1[4-9]\\d{2}\\s*$/u,"");
+  const csvDeath=Number(source.authors.match(/(1[4-9][0-9]{2})\s*$/u)?.[1]);
+  const csvAuthor=source.authors.replace(/,\s*(?:1[4-9]\d{2})\s*-\s*1[4-9]\d{2}\s*$/u,"");
   if(!name||!Number.isInteger(death)||death<1400||death>1900||
      csvDeath!==death||
      normalizeSourceIdentity(csvAuthor.split(",")[0]??"")!==
        normalizeSourceIdentity(name.split(",")[0]??"")){
     return {decision:"hold",reason:"Official RDF original author or death year differs from historical catalogue"};
   }
-  const langs=[...xml.matchAll(/<dcterms:language\\b[^>]*>([\\s\\S]*?)<\\/dcterms:language\\s*>/giu)];
-  if(langs.length!==1 || !/<rdf:value\\b[^>]*>en<\\/rdf:value\\s*>/iu.test(langs[0]?.[1]??"")){
+  const langs=[...xml.matchAll(/<dcterms:language\b[^>]*>([\s\S]*?)<\/dcterms:language\s*>/giu)];
+  if(langs.length!==1 || !/<rdf:value\b[^>]*>en<\/rdf:value\s*>/iu.test(langs[0]?.[1]??"")){
     return {decision:"hold",reason:"Official RDF is not a single-language English source"};
   }
   if(source.original_publication_year!==null &&
@@ -191,7 +191,7 @@ export function verifyClassicFromOfficialRdf(
       source.original_publication_year>1900)){
     return {decision:"hold",reason:"Unverified modern source publication year"};
   }
-  const editionNote=xml.match(/<pgterms:marc250\\b[^>]*>([\\s\\S]*?)<\\/pgterms:marc250\\s*>/iu)?.[1]??"";
+  const editionNote=xml.match(/<pgterms:marc250\b[^>]*>([\s\S]*?)<\/pgterms:marc250\s*>/iu)?.[1]??"";
   if(/modern|revised|translated|translation|adapted/iu.test(editionNote)){
     return {decision:"hold",reason:"Official RDF edition note describes a changed/modern edition"};
   }
