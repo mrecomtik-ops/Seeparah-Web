@@ -3,6 +3,7 @@ import {
   screenClassicGutenbergEvidence,
   normalizeSourceIdentity,
   SCREEN_MAX_ATTEMPTS,
+  verifyClassicFromOfficialRdf,
   type ScreeningSource, type ExternalGutenbergMetadata,
 } from "./admin/gutenberg-rights-screen.server";
 
@@ -66,5 +67,46 @@ describe("Seeparah Gutenberg independently verified intake",()=>{
     expect(normalizeSourceIdentity("Lincoln's\r\nGettysburg Address"))
       .toBe(normalizeSourceIdentity("Lincoln’s Gettysburg Address"));
     expect(normalizeSourceIdentity("Paradise Lost")).not.toBe(normalizeSourceIdentity("Paradise Regained"));
+  });
+});
+
+const officialRdf=(id:number,rights="Public domain in the USA.",extra="")=>`
+<rdf:RDF>
+<pgterms:ebook rdf:about="ebooks/${id}">
+ <dcterms:title>Lincoln's Gettysburg Address
+Given November 19, 1863 on the battlefield near Gettysburg, Pennsylvania, USA</dcterms:title>
+ <dcterms:creator><pgterms:agent rdf:about="2009/agents/12">
+  <pgterms:name>Lincoln, Abraham</pgterms:name>
+  <pgterms:birthdate rdf:datatype="integer">1809</pgterms:birthdate>
+  <pgterms:deathdate rdf:datatype="integer">1865</pgterms:deathdate>
+ </pgterms:agent></dcterms:creator>
+ <dcterms:language><rdf:Description><rdf:value rdf:datatype="string">en</rdf:value></rdf:Description></dcterms:language>
+ <dcterms:rights>${rights}</dcterms:rights>
+ ${extra}
+</pgterms:ebook></rdf:RDF>`;
+
+describe("Gutenberg official RDF fallback when Gutendex is unavailable",()=>{
+  it("accepts the exact official RDF and separately collected weekly CSV after independent identity checks",()=>{
+    const result=verifyClassicFromOfficialRdf(source,officialRdf(4));
+    expect(result.decision).toBe("verified");
+    if(result.decision==="verified"){
+      expect(result.deathYear).toBe(1865);
+      expect(result.evidence).toContain("Gutendex independent mirror unavailable");
+      expect(result.evidence).toContain("no year inferred");
+      expect(result.evidence).toContain("ebooks/4");
+    }
+  });
+  it("rejects wrong ebook ID, protected edition, modern contributor and translation role",()=>{
+    expect(verifyClassicFromOfficialRdf(source,officialRdf(5)).decision).toBe("hold");
+    expect(verifyClassicFromOfficialRdf(source,officialRdf(4,"Copyrighted. Read the license.")).decision).toBe("hold");
+    expect(verifyClassicFromOfficialRdf(source,officialRdf(4,"Public domain in the USA.",'<marcrel:trl><pgterms:agent><pgterms:name>New Translator</pgterms:name></pgterms:agent></marcrel:trl>')).decision).toBe("hold");
+    expect(verifyClassicFromOfficialRdf(source,officialRdf(4,"Public domain in the USA.",'<pgterms:marc250>Modern revised edition</pgterms:marc250>')).decision).toBe("hold");
+  });
+  it("holds incomplete RDF, false original year, conflicting author, extra language and missing death date",()=>{
+    expect(verifyClassicFromOfficialRdf(source,"").decision).toBe("hold");
+    expect(verifyClassicFromOfficialRdf({...source,original_publication_year:1950},officialRdf(4)).decision).toBe("hold");
+    expect(verifyClassicFromOfficialRdf({...source,authors:"Dickens, Charles, 1812-1870"},officialRdf(4)).decision).toBe("hold");
+    expect(verifyClassicFromOfficialRdf(source,officialRdf(4).replace("</pgterms:deathdate>","</pgterms:other>")).decision).toBe("hold");
+    expect(verifyClassicFromOfficialRdf(source,officialRdf(4).replace("</pgterms:ebook>","<dcterms:language><rdf:value>fr</rdf:value></dcterms:language></pgterms:ebook>")).decision).toBe("hold");
   });
 });

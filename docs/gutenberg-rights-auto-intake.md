@@ -8,7 +8,7 @@ On each existing `* * * * *` Worker cron, try to publish **one** rights-verified
 
 An edition is auto-verified only when:
 - It matches the official Gutenberg catalogue identity, a sole historical author with death year 1400–1900, one English text source, and no catalogue contributor ambiguity.
-- The **exact ID** Gutenberg RDF explicitly states `Public domain in the USA.` and the separate **exact ID** Gutendex record confirms `copyright=false`.
+- The **exact ID** Gutenberg RDF explicitly states `Public domain in the USA.` and the separate **exact ID** Gutendex record confirms `copyright=false`, when Gutendex is available. If Gutendex times out, only an exact-ID Gutenberg RDF containing a unique matching title, original author, death date, English language and no additional contributor-role or modern-edition signals can be used. These are independently cross-checked against the official Gutenberg weekly CSV. The fallback is **not falsely described as a third-party copyright verification**: both surviving sources are Gutenberg records, and raw source text must pass full byte-level verification before publication.
 - Title, author surname, death year, language and plain-text availability match between independent sources.
 - Named translators/editors, translations, modern editions, unknown rights or lifespan inconsistencies are held.
 - Original publication year is left **NULL** when not independently verified. This explicitly avoids fictional print years; the reader uses the original Gutenberg source landing-page link.
