@@ -191,3 +191,39 @@ export async function serveD1PublishedCount(env: unknown): Promise<Response> {
     return json({ error: "Published Gutenberg count unavailable" }, 503);
   }
 }
+
+/** Compact public library feed of genuine, rights-approved R2/D1 editions.
+ * An unpublished catalogue row never appears in this feed. All reader links
+ * still pass the full immutable SHA-256 check when opened.
+ */
+export async function serveD1PublishedRecent(env: unknown): Promise<Response> {
+  const db=(env as Bindings|null)?.SEEPARAH_GUTENBERG_CATALOG;
+  if(!db) return json({error:"Gutenberg edition feed unavailable"},503);
+  try {
+    const qualified=`FROM gutenberg_published_editions e
+      JOIN gutenberg_catalog_sources s USING(gutenberg_id)
+      WHERE e.publication_status='published'
+        AND e.rights_status='verified' AND s.rights_status='verified'
+        AND e.content_verified_at IS NOT NULL
+        AND e.published_at IS NOT NULL
+        AND e.r2_object_key IS NOT NULL AND e.raw_sha256 IS NOT NULL
+        AND length(e.raw_sha256)=64`;
+    const total=await db.prepare(`SELECT COUNT(DISTINCT e.gutenberg_id) AS total ${qualified}`)
+      .first<{total:number}>();
+    if(!total || !Number.isSafeInteger(total.total)||total.total<0)
+      throw new Error("D1 published edition count unavailable");
+    const recent=await db.prepare(`SELECT
+        e.gutenberg_id AS id,s.title,s.authors AS author,
+        e.language,MAX(e.published_at) AS publishedAt
+      ${qualified}
+      GROUP BY e.gutenberg_id
+      ORDER BY publishedAt DESC,e.gutenberg_id DESC
+      LIMIT 12`).all<{id:number;title:string;author:string;language:string;publishedAt:string}>();
+    if(!recent.success)throw new Error("D1 latest edition query failed");
+    return json({total:total.total,items:recent.results});
+  } catch(error) {
+    console.error("[gutenberg-d1-library] latest verified editions unavailable",
+      error instanceof Error?error.message:"unknown");
+    return json({error:"Verified Gutenberg books temporarily unavailable"},503);
+  }
+}
