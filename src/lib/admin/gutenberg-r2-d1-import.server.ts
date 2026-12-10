@@ -31,6 +31,7 @@ export type EligibleD1Source = {
   rights_status: string;
   rights_evidence: string;
   original_publication_year: number | null;
+  author_death_year: number | null;
 };
 
 interface D1Statement {
@@ -53,12 +54,13 @@ type Env = {
 const NEXT_SOURCE_SQL = `
 SELECT s.gutenberg_id,s.title,s.authors,s.languages,s.source_type,
   s.source_catalog_url,s.rights_status,s.rights_evidence,
-  s.original_publication_year
+  s.original_publication_year,s.author_death_year
 FROM gutenberg_catalog_sources s
 LEFT JOIN gutenberg_d1_import_attempts a ON a.gutenberg_id=s.gutenberg_id
 WHERE s.rights_status='verified'
  AND length(COALESCE(s.rights_evidence,''))>=40
- AND s.original_publication_year BETWEEN 1400 AND 1900
+ AND s.author_death_year BETWEEN 1400 AND 1900
+ AND (s.original_publication_year IS NULL OR s.original_publication_year BETWEEN 1400 AND 1900)
  AND s.source_type='Text'
  AND (a.gutenberg_id IS NULL OR
        (a.attempt_count<3 AND a.status IN ('queued','retry') AND
@@ -77,9 +79,13 @@ export function validateD1SourceCandidate(row: EligibleD1Source): void {
       row.rights_evidence.length<40 || row.rights_status!=="verified" ||
       row.source_type!=="Text" ||
       row.source_catalog_url!=="https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv" ||
-      !Number.isInteger(row.original_publication_year) ||
-      Number(row.original_publication_year)<1400 ||
-      Number(row.original_publication_year)>1900 ||
+      !Number.isInteger(row.author_death_year) ||
+      Number(row.author_death_year)<1400 ||
+      Number(row.author_death_year)>1900 ||
+      (row.original_publication_year!==null &&
+        (!Number.isInteger(row.original_publication_year) ||
+         Number(row.original_publication_year)<1400 ||
+         Number(row.original_publication_year)>1900)) ||
       row.languages!=='["en"]') {
     throw new Error("Gutenberg D1 source not eligible for automated publication");
   }
@@ -237,6 +243,13 @@ export async function importOneVerifiedGutenbergToR2D1(
       throw new Error("Original Gutenberg ebook ID does not match source identity");
     }
     const body=extractGutenbergBody(raw);
+    // A cataloguing omission must not silently certify a newly translated,
+    // modernized or republished edition with a separate living contributor.
+    const heading=raw.slice(0,8000);
+    if(/^\\s*(?:translated by|translator:|translation by|adapted by|editor:|edited by)\\b/imu.test(heading) ||
+       /\\b(?:copyright|©)\\s*(?:\\(c\\)\\s*)?(?:19[5-9]\\d|20\\d{2})\\b/iu.test(heading)) {
+      throw new Error("Modern contributor or copyright source notice requires manual review");
+    }
     const chunks=sliceGutenbergExactText(body);
     const sha=await sha256Bytes(rawBytes);
     const bookId=await deterministicBookUuid(id);
