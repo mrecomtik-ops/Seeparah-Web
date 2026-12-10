@@ -38,6 +38,26 @@ import { COLLECTION_TOPICS } from "@/lib/collection-topics";
 import { displayTitleCase } from "@/lib/display-text";
 import { publishedTraditions, matchesPublishedTradition, KNOWN_SACRED_TRADITIONS } from "@/lib/library-traditions";
 
+type NewVerifiedGutenberg = {
+  id: number;
+  title: string;
+  author: string;
+  language: string;
+  publishedAt: string;
+};
+type VerifiedGutenbergLatest = {
+  total: number;
+  items: NewVerifiedGutenberg[];
+};
+async function fetchNewVerifiedGutenberg():Promise<VerifiedGutenbergLatest> {
+  const response=await fetch("/api/gutenberg/published-recent.json",{headers:{Accept:"application/json"}});
+  if(!response.ok)throw new Error("Verified Gutenberg collection unavailable");
+  const data=await response.json() as VerifiedGutenbergLatest;
+  if(!data || !Number.isSafeInteger(data.total) || data.total<0 ||
+     !Array.isArray(data.items))throw new Error("Invalid Gutenberg published-editions response");
+  return data;
+}
+
 const TABS = [
   { key: "all", label: "All books", icon: LibraryIcon },
   { key: "continue", label: "Continue reading", icon: ArrowRight },
@@ -106,6 +126,15 @@ function LibraryPage() {
     queryFn: listLibraryIndex,
     staleTime: 2 * 60 * 1000,
     // A window focus should not force a repeat scan of the full catalogue.
+    refetchOnWindowFocus: false,
+  });
+  // Books physically hosted in private R2 with separately rights-verified
+  // D1 publication metadata. This feed must never count 78k source-only
+  // Gutenberg records as published manuscripts.
+  const newGutenbergQuery = useQuery({
+    queryKey: ["gutenberg-r2-d1-published-latest"],
+    queryFn: fetchNewVerifiedGutenberg,
+    staleTime: 90 * 1000,
     refetchOnWindowFocus: false,
   });
   const progressQuery = useQuery({
@@ -316,6 +345,47 @@ function LibraryPage() {
             Search Gutenberg <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </section>
+
+        {tab === "all" && !hasActiveFilters && newGutenbergQuery.data &&
+          newGutenbergQuery.data.total>0 && (
+          <section className="mt-6 rounded-2xl border border-primary/20 bg-card p-4 sm:p-6"
+            aria-label="Newly published Gutenberg books">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-widest text-primary">
+                  Verified Gutenberg books
+                </p>
+                <h2 className="mt-1 font-display text-xl font-semibold">
+                  New books ready to read
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {newGutenbergQuery.data.total.toLocaleString()} additional source-verified
+                  {newGutenbergQuery.data.total===1?" book":" books"} hosted in Seeparah’s private archive.
+                </p>
+              </div>
+              <Link to="/gutenberg" className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-primary underline underline-offset-4">
+                Explore catalogue <ArrowRight className="h-4 w-4" aria-hidden="true"/>
+              </Link>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {newGutenbergQuery.data.items.slice(0,6).map(item=>(
+                <article key={item.id} className="flex flex-col gap-2 rounded-xl border border-border bg-secondary/30 p-4">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Project Gutenberg #{item.id} · {item.language}
+                  </p>
+                  <h3 className="font-display text-base font-semibold leading-snug break-words">
+                    {item.title}
+                  </h3>
+                  <p className="text-xs text-muted-foreground break-words">{item.author || "Author not listed"}</p>
+                  <a href={"/gutenberg/read/"+encodeURIComponent(item.id)}
+                    className="mt-auto inline-flex min-h-10 items-center gap-2 self-start rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90">
+                    <BookOpen className="h-4 w-4" aria-hidden="true"/> Read book
+                  </a>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
 
         {tab === "all" && !hasActiveFilters && (
           <section className="mt-8 rounded-3xl border border-primary/20 bg-card p-5 card-shadow sm:p-6">
