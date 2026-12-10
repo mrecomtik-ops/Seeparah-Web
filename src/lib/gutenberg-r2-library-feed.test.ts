@@ -24,7 +24,7 @@ describe("Seeparah main library Gutenberg R2/D1 publications feed",()=>{
     expect(response.status).toBe(200);
     expect(value.total).toBe(3);
     expect(value.items).toHaveLength(1);
-    expect(value.items[0].id).toBe(5);
+    expect(value.items[0]?.id).toBe(5);
     expect(queries).toHaveLength(2);
     for(const query of queries){
       expect(query).toContain("e.publication_status='published'");
