@@ -39,6 +39,14 @@ async function runScheduledGutenbergWork(env: unknown): Promise<void> {
     if (result === "published") {
       console.log("[gutenberg] verified R2+D1 publication succeeded");
     }
+    if (result === "idle") {
+      // The previously missing intake stage. One independent official RDF
+      // and Gutendex rights check per minute; the next minute can publish
+      // an eligible verified source from R2 without touching Postgres.
+      const { screenOneGutenbergSource } = await import(
+        "./lib/admin/gutenberg-rights-screen.server");
+      await screenOneGutenbergSource(env);
+    }
     // Legacy Supabase importer is explicitly disabled while the database
     // is over its Free disk limit. Re-enable only after disk recovery and QA.
     if ((env as Record<string, unknown> | null)
