@@ -135,7 +135,7 @@ function LibraryPage() {
     queryKey: ["gutenberg-r2-d1-published-latest"],
     queryFn: fetchNewVerifiedGutenberg,
     staleTime: 90 * 1000,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
   });
   const progressQuery = useQuery({
     queryKey: ["progress", userId],
@@ -287,8 +287,12 @@ function LibraryPage() {
   const featuredIsSample = featured ? SAMPLE_EXCERPT_BOOK_IDS.has(featured.id) : false;
   const featuredIsDemo = featured ? DEMO_MANUSCRIPT_BOOK_IDS.has(featured.id) : false;
   const pagesRead = countPagesRead(progressQuery.data);
+  const archiveCount = newGutenbergQuery.data?.total ?? 0;
+  const hostedCount = books.length + archiveCount;
   const counts: Record<TabKey, number> = {
-    all: books.length,
+    // The R2/D1 importer excludes Supabase Gutenberg IDs to avoid a
+    // duplicate publication, but these books require their own reader.
+    all: hostedCount,
     continue: books.filter(
       (b) =>
         progressByBook.has(b.id) &&
@@ -333,6 +337,22 @@ function LibraryPage() {
           </div>
         </div>
 
+        {newGutenbergQuery.data && (
+          <section aria-label="Books hosted on Seeparah" className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-primary/20 bg-card p-4 sm:p-5">
+            <div className="space-y-1">
+              <p className="text-xs font-semibold uppercase tracking-wider text-primary">Published on Seeparah</p>
+              <p className="font-display text-3xl font-semibold text-foreground" aria-live="polite">{hostedCount.toLocaleString()} books</p>
+              <p className="text-xs text-muted-foreground">
+                {books.length.toLocaleString()} original-library books + {archiveCount.toLocaleString()} verified Gutenberg archive books.
+              </p>
+            </div>
+            <Link to="/gutenberg/published" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90">
+              Browse all {archiveCount.toLocaleString()} published Gutenberg books
+              <ArrowRight className="h-4 w-4" aria-hidden="true"/>
+            </Link>
+          </section>
+        )}
+
         <section aria-label="Gutenberg source catalogue" className="mt-6 flex flex-col gap-3 rounded-2xl border border-border bg-secondary/40 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
           <div>
             <h2 className="font-display text-lg font-semibold text-foreground">Explore the complete Gutenberg catalogue</h2>
@@ -363,8 +383,8 @@ function LibraryPage() {
                   {newGutenbergQuery.data.total===1?" book":" books"} hosted in Seeparah’s private archive.
                 </p>
               </div>
-              <Link to="/gutenberg" className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-primary underline underline-offset-4">
-                Explore catalogue <ArrowRight className="h-4 w-4" aria-hidden="true"/>
+              <Link to="/gutenberg/published" className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-primary underline underline-offset-4">
+                Browse all published books <ArrowRight className="h-4 w-4" aria-hidden="true"/>
               </Link>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -384,6 +404,18 @@ function LibraryPage() {
                 </article>
               ))}
             </div>
+          </section>
+        )}
+
+        {tab === "all" && hasActiveFilters && newGutenbergQuery.data && (
+          <section aria-label="Search the verified Gutenberg archive" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">
+            <p className="text-sm text-muted-foreground">
+              The filters below apply to the original library. Search {archiveCount.toLocaleString()} additional published Gutenberg books separately.
+            </p>
+            <a href={"/gutenberg/published" + (query ? "?q=" + encodeURIComponent(query.slice(0,80)) : "")}
+              className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-primary hover:underline">
+              Search published Gutenberg books <ArrowRight className="h-4 w-4" aria-hidden="true"/>
+            </a>
           </section>
         )}
 
@@ -660,7 +692,9 @@ function LibraryPage() {
             <div className="flex flex-wrap items-center gap-3">
               {!booksQuery.isLoading && (
                 <p className="text-sm text-muted-foreground">
-                  {filtered.length} {filtered.length === 1 ? "book" : "books"}
+                  {filtered.length} {filtered.length === 1 ? "original-library book" : "original-library books"}
+                  {tab === "all" && !hasActiveFilters && archiveCount > 0
+                    ? " + " + archiveCount.toLocaleString() + " Gutenberg archive books" : ""}
                 </p>
               )}
               <label className="inline-flex min-h-11 items-center gap-2 text-xs font-semibold text-foreground">

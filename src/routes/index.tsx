@@ -45,11 +45,28 @@ export const Route = createFileRoute("/")({
 
 // Exported (in addition to being wired as the route's component below) so
 // it can be rendered directly in tests without a full router harness.
+async function getVerifiedGutenbergCount():Promise<number> {
+  const response=await fetch("/api/gutenberg/verified-count",{
+    headers:{Accept:"application/json"},
+  });
+  if(!response.ok)throw new Error("Verified Gutenberg book count unavailable");
+  const value=await response.json() as {publishedGutenbergEditions?:number};
+  if(!Number.isSafeInteger(value.publishedGutenbergEditions) ||
+     (value.publishedGutenbergEditions??0)<0)throw new Error("Invalid Gutenberg book count");
+  return value.publishedGutenbergEditions!;
+}
+
 export function LandingPage() {
   const [googleBusy, setGoogleBusy] = useState(false);
   const [googleError, setGoogleError] = useState<string | null>(null);
   const { isDemo, loading: authLoading, displayName } = useAuth();
   const booksQuery = useQuery({ queryKey: ["books"], queryFn: listBooks });
+  const publishedGutenbergQuery = useQuery({
+    queryKey:["gutenberg-home-verified-count"],
+    queryFn:getVerifiedGutenbergCount,
+    staleTime:90_000,
+    refetchOnWindowFocus:true,
+  });
   const featured = pickFeaturedBook(booksQuery.data ?? []);
   const featuredCover = featured ? coverFor(featured.id, featured.cover_url) : null;
   const sacredCount = (booksQuery.data ?? []).filter(isReligiousBook).length;
@@ -169,6 +186,13 @@ export function LandingPage() {
                 >
                   <ShieldCheck className="h-4 w-4 text-primary" /> Explore Sacred Texts
                 </Link>
+                {(publishedGutenbergQuery.data??0)>0 && (
+                  <Link to="/gutenberg/published"
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-primary/25 bg-card px-5 py-3 text-sm font-semibold text-primary hover:bg-secondary">
+                    <BookOpenText className="h-4 w-4" aria-hidden="true"/>
+                    Browse {publishedGutenbergQuery.data!.toLocaleString()} verified Gutenberg books
+                  </Link>
+                )}
                 <Link
                   to="/author"
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-primary hover:bg-accent"
