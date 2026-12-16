@@ -16,7 +16,11 @@ import {
   extractGutenbergBody, getGutenbergAsset,
 } from "@/lib/admin/gutenberg-fast-import.server";
 
-const IMPORT_LOCK_KEY = "book-text/_operator-upload-lock";
+// A short-lived D1 lease replaces the permanent R2 object lock. A crashed
+// Worker must never leave the publisher blocked forever.
+export class ArchiveWriterBusyError extends Error {
+  constructor() { super("Gutenberg publisher lease is held by another invocation"); }
+}
 const MAX_SOURCE_BYTES = 1_500_000;
 const MAX_CHUNKS = 450;
 const PAGE_CHARS = 3600;
@@ -135,21 +139,34 @@ async function deterministicBookUuid(id: number): Promise<string> {
 }
 
 async function withArchiveLock<T>(
-  bucket: PrivateArchiveBucket, fn: () => Promise<T>,
+  db: D1Database, bucket: PrivateArchiveBucket, fn: () => Promise<T>,
 ): Promise<T> {
-  await assertBucketHasCapacity(bucket,64);
-  const nonce=crypto.randomUUID();
-  const locked=await bucket.put(IMPORT_LOCK_KEY,nonce,{
-    onlyIf:{etagDoesNotMatch:"*"}
-  });
-  if(!locked)throw new Error("R2 archive writer is busy; retry next cron tick");
-  try{return await fn();}
-  finally{
-    const obj=await bucket.get(IMPORT_LOCK_KEY);
-    if(!obj || await obj.text()!==nonce){
-      throw new Error("R2 archive lock ownership mismatch; inspect before retry");
+  const owner = crypto.randomUUID();
+  // SQLite's conditional upsert is atomic: only one invocation owns this
+  // 15-minute lease. An interrupted Worker is automatically recoverable.
+  const acquired = await db.prepare(`INSERT INTO gutenberg_publisher_lease
+    (id,owner,expires_at,acquired_at)
+    VALUES (1,?,datetime('now','+15 minutes'),CURRENT_TIMESTAMP)
+    ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,
+      expires_at=excluded.expires_at,acquired_at=excluded.acquired_at
+    WHERE gutenberg_publisher_lease.expires_at < CURRENT_TIMESTAMP`)
+    .bind(owner).run();
+  if (!acquired.success) throw new Error("D1 publisher lease acquisition failed");
+  if (acquired.meta?.changes !== 1) throw new ArchiveWriterBusyError();
+  try {
+    await assertBucketHasCapacity(bucket,64);
+    return await fn();
+  } finally {
+    // Owner-match prevents an expired invocation from releasing its successor.
+    // A failed release cannot block future publication past the lease expiry.
+    try {
+      const released=await db.prepare(`DELETE FROM gutenberg_publisher_lease
+        WHERE id=1 AND owner=?`).bind(owner).run();
+      if(!released.success)console.error("[gutenberg-d1-import] lease release failed");
+    }catch(error){
+      console.error("[gutenberg-d1-import] lease release deferred to expiry",
+        error instanceof Error?error.message:"unknown");
     }
-    await bucket.delete(IMPORT_LOCK_KEY);
   }
 }
 
@@ -262,7 +279,7 @@ export async function importOneVerifiedGutenbergToR2D1(
     const payloadHash=await archiveSha256(serialized);
     const byteCount=new TextEncoder().encode(serialized).byteLength;
 
-    const r2=await withArchiveLock(bucket,async()=>{
+    const r2=await withArchiveLock(db,bucket,async()=>{
       const originalKey=await saveExactOriginal(bucket,id,raw,sha);
       const reader=await writeVerifiedBookArchive(bucket,identity,chunks);
       if(reader.key!==bookArchiveKey(identity)||reader.sha256!==payloadHash ||
@@ -303,6 +320,9 @@ export async function importOneVerifiedGutenbergToR2D1(
       chunks.length,payloadHash.slice(0,12));
     return "published";
   }catch(error){
+    // An ordinary overlapping cron invocation is not a failed manuscript.
+    // Leave the candidate eligible for the next minute without a rights hold.
+    if(error instanceof ArchiveWriterBusyError)return "idle";
     await markImportFailure(db,id,error);
     console.error("[gutenberg-d1-import] safe import held/retry",id,
       error instanceof Error?error.message:"unknown");
