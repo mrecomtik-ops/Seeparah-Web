@@ -285,15 +285,18 @@ export default {
       }
       if (url.pathname === "/api/gutenberg/verified-count") {
         const { serveD1PublishedCount } = await import("./lib/gutenberg-r2-reader.server");
-        return withSecurityHeaders(await serveD1PublishedCount(env));
+        const { cachedPublicGutenbergMetadata } = await import("./lib/gutenberg-public-cache.server");
+        return withSecurityHeaders(await cachedPublicGutenbergMetadata(request, () => serveD1PublishedCount(env)));
       }
       if (url.pathname === "/api/gutenberg/published-recent.json") {
         const { serveD1PublishedRecent } = await import("./lib/gutenberg-r2-reader.server");
-        return withSecurityHeaders(await serveD1PublishedRecent(env));
+        const { cachedPublicGutenbergMetadata } = await import("./lib/gutenberg-public-cache.server");
+        return withSecurityHeaders(await cachedPublicGutenbergMetadata(request, () => serveD1PublishedRecent(env)));
       }
       if (url.pathname === "/api/gutenberg/published-books.json") {
         const { servePublishedGutenbergIndex } = await import("./lib/gutenberg-published-index.server");
-        return withSecurityHeaders(await servePublishedGutenbergIndex(request, env));
+        const { cachedPublicGutenbergMetadata } = await import("./lib/gutenberg-public-cache.server");
+        return withSecurityHeaders(await cachedPublicGutenbergMetadata(request, () => servePublishedGutenbergIndex(request, env)));
       }
       if (url.pathname === "/api/catalog-qa-public.json") {
         const { servePublicCatalogQa } = await import("./lib/catalog-qa-public.server");
