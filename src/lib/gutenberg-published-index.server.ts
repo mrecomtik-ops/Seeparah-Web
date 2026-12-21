@@ -99,7 +99,12 @@ export function publishedIndexSql(params: PublishedQuery): {
       ? "s.authors COLLATE NOCASE ASC,e.gutenberg_id ASC"
       : "publishedAt DESC,e.gutenberg_id DESC";
   return {
-    count: "SELECT COUNT(DISTINCT e.gutenberg_id) AS total " + where,
+    // The default/unfiltered library count is maintained atomically by the
+    // publisher transaction. Avoid scanning every published edition for every
+    // visiting reader; filtered counts still apply their full publication gate.
+    count: params.search || params.language
+      ? "SELECT COUNT(DISTINCT e.gutenberg_id) AS total " + where
+      : "SELECT published_count AS total FROM gutenberg_catalog_pipeline_state WHERE id=1",
     list: [
       "SELECT e.gutenberg_id AS id,s.title,s.authors AS author,e.language,",
       "MAX(e.published_at) AS publishedAt",
