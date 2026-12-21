@@ -275,6 +275,7 @@ function LibraryPage() {
     enabled: tab === "all" && archiveFacetsSupported && archiveSearchIsValid,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
+    retry: 1,
   });
 
   const filtered = tabBooks.filter((b) => {
@@ -324,12 +325,15 @@ function LibraryPage() {
   const featuredIsSample = featured ? SAMPLE_EXCERPT_BOOK_IDS.has(featured.id) : false;
   const featuredIsDemo = featured ? DEMO_MANUSCRIPT_BOOK_IDS.has(featured.id) : false;
   const pagesRead = countPagesRead(progressQuery.data);
+  // A failed D1 request is an unknown count, not proof that the archive
+  // has zero books. Never show the legacy total as the complete library.
+  const archiveAvailable = newGutenbergQuery.isSuccess;
   const archiveCount = newGutenbergQuery.data?.total ?? 0;
   const hostedCount = books.length + archiveCount;
-  const counts: Record<TabKey, number> = {
+  const counts: Record<TabKey, number | string> = {
     // The R2/D1 importer excludes Supabase Gutenberg IDs to avoid a
     // duplicate publication, but these books require their own reader.
-    all: hostedCount,
+    all: archiveAvailable ? hostedCount : booksQuery.isSuccess ? `${books.length}+` : "…",
     continue: books.filter(
       (b) =>
         progressByBook.has(b.id) &&
@@ -388,6 +392,13 @@ function LibraryPage() {
               <ArrowRight className="h-4 w-4" aria-hidden="true"/>
             </Link>
           </section>
+        )}
+
+        {newGutenbergQuery.isError && booksQuery.isSuccess && (
+          <p role="status" className="mt-5 rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
+            {books.length.toLocaleString()} original-library books are available. The separately hosted Gutenberg
+            archive could not be counted right now; the full library contains additional published books.
+          </p>
         )}
 
         <section aria-label="Gutenberg source catalogue" className="mt-6 flex flex-col gap-3 rounded-2xl border border-border bg-secondary/40 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
@@ -751,7 +762,8 @@ function LibraryPage() {
                   {tab === "all" && archiveFacetsSupported && gutenbergPageQuery.data
                     ? " + " + gutenbergPageQuery.data.total.toLocaleString() + " verified Gutenberg books"
                     : tab === "all" && !hasActiveFilters && archiveCount > 0
-                      ? " + " + archiveCount.toLocaleString() + " verified Gutenberg books" : ""}
+                      ? " + " + archiveCount.toLocaleString() + " verified Gutenberg books"
+                      : tab === "all" && !archiveAvailable ? " + Gutenberg archive temporarily unavailable" : ""}
                 </p>
               )}
               <label className="inline-flex min-h-11 items-center gap-2 text-xs font-semibold text-foreground">
