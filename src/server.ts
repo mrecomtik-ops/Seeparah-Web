@@ -33,6 +33,12 @@ async function runScheduledGutenbergWork(env: unknown): Promise<void> {
   // its full manuscript goes to private R2, reviewed metadata to D1.
   // No rights determination is inferred from mere catalogue presence.
   try {
+    // One compact partial index prevents the minute-level importer from
+    // repeatedly scanning 78k records on Cloudflare D1 Free. Retried after
+    // midnight UTC if today's daily row-read quota was already exceeded.
+    const { ensureGutenbergVerifiedCandidateIndex } = await import(
+      "./lib/admin/gutenberg-d1-query-index.server");
+    await ensureGutenbergVerifiedCandidateIndex(env);
     const { importOneVerifiedGutenbergToR2D1 } = await import(
       "./lib/admin/gutenberg-r2-d1-import.server");
     const result = await importOneVerifiedGutenbergToR2D1(env);
@@ -285,15 +291,18 @@ export default {
       }
       if (url.pathname === "/api/gutenberg/verified-count") {
         const { serveD1PublishedCount } = await import("./lib/gutenberg-r2-reader.server");
-        return withSecurityHeaders(await serveD1PublishedCount(env));
+        const { cachedPublicGutenbergMetadata } = await import("./lib/gutenberg-public-cache.server");
+        return withSecurityHeaders(await cachedPublicGutenbergMetadata(request, () => serveD1PublishedCount(env)));
       }
       if (url.pathname === "/api/gutenberg/published-recent.json") {
         const { serveD1PublishedRecent } = await import("./lib/gutenberg-r2-reader.server");
-        return withSecurityHeaders(await serveD1PublishedRecent(env));
+        const { cachedPublicGutenbergMetadata } = await import("./lib/gutenberg-public-cache.server");
+        return withSecurityHeaders(await cachedPublicGutenbergMetadata(request, () => serveD1PublishedRecent(env)));
       }
       if (url.pathname === "/api/gutenberg/published-books.json") {
         const { servePublishedGutenbergIndex } = await import("./lib/gutenberg-published-index.server");
-        return withSecurityHeaders(await servePublishedGutenbergIndex(request, env));
+        const { cachedPublicGutenbergMetadata } = await import("./lib/gutenberg-public-cache.server");
+        return withSecurityHeaders(await cachedPublicGutenbergMetadata(request, () => servePublishedGutenbergIndex(request, env)));
       }
       if (url.pathname === "/api/catalog-qa-public.json") {
         const { servePublicCatalogQa } = await import("./lib/catalog-qa-public.server");

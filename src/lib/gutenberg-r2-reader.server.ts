@@ -178,12 +178,8 @@ export async function serveD1PublishedCount(env: unknown): Promise<Response> {
   const db = (env as Bindings | null)?.SEEPARAH_GUTENBERG_CATALOG;
   if (!db) return json({ error: "D1 catalogue unavailable" }, 503);
   try {
-    const result = await db.prepare(`SELECT COUNT(DISTINCT e.gutenberg_id) AS total
-      FROM gutenberg_published_editions e
-      JOIN gutenberg_catalog_sources s USING(gutenberg_id)
-      WHERE e.publication_status='published'
-        AND e.rights_status='verified' AND s.rights_status='verified'
-        AND e.content_verified_at IS NOT NULL AND e.published_at IS NOT NULL`)
+    const result = await db.prepare(`SELECT published_count AS total
+      FROM gutenberg_catalog_pipeline_state WHERE id=1`)
       .first<{ total: number }>();
     if (!result || !Number.isSafeInteger(result.total)) throw new Error("Invalid count");
     return json({ publishedGutenbergEditions: result.total });
@@ -208,7 +204,10 @@ export async function serveD1PublishedRecent(env: unknown): Promise<Response> {
         AND e.published_at IS NOT NULL
         AND e.r2_object_key IS NOT NULL AND e.raw_sha256 IS NOT NULL
         AND length(e.raw_sha256)=64`;
-    const total=await db.prepare(`SELECT COUNT(DISTINCT e.gutenberg_id) AS total ${qualified}`)
+    // Publisher updates this value in the same transaction that exposes an
+    // edition, keeping the common library count to one D1 row read.
+    const total=await db.prepare(`SELECT published_count AS total
+      FROM gutenberg_catalog_pipeline_state WHERE id=1`)
       .first<{total:number}>();
     if(!total || !Number.isSafeInteger(total.total)||total.total<0)
       throw new Error("D1 published edition count unavailable");
