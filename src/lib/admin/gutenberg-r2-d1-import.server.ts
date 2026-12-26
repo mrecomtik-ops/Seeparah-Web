@@ -11,7 +11,8 @@ import {
   archiveSha256, writeVerifiedBookArchive, bookArchiveKey,
   type ArchivedChunk, type PrivateArchiveBucket,
 } from "@/lib/r2-book-archive.server";
-import { assertBucketHasCapacity } from "@/lib/r2-storage-quota.server";
+import { NEXT_SOURCE_SQL } from "./gutenberg-d1-query-index.server";
+import { assertBucketHasCapacity, R2StorageStoppedError } from "@/lib/r2-storage-quota.server";
 import {
   extractGutenbergBody, getGutenbergAsset,
 } from "@/lib/admin/gutenberg-fast-import.server";
@@ -54,27 +55,6 @@ type Env = {
   SEEPARAH_GUTENBERG_CATALOG?: D1Database;
   SEEPARAH_BOOK_ARCHIVE?: PrivateArchiveBucket;
 };
-
-const NEXT_SOURCE_SQL = `
-SELECT s.gutenberg_id,s.title,s.authors,s.languages,s.source_type,
-  s.source_catalog_url,s.rights_status,s.rights_evidence,
-  s.original_publication_year,s.author_death_year
-FROM gutenberg_catalog_sources s
-LEFT JOIN gutenberg_d1_import_attempts a ON a.gutenberg_id=s.gutenberg_id
-WHERE s.rights_status='verified'
- AND length(COALESCE(s.rights_evidence,''))>=40
- AND s.author_death_year BETWEEN 1400 AND 1900
- AND (s.original_publication_year IS NULL OR s.original_publication_year BETWEEN 1400 AND 1900)
- AND s.source_type='Text'
- AND (a.gutenberg_id IS NULL OR
-       (a.attempt_count<3 AND a.status IN ('queued','retry') AND
-        (a.next_attempt_at IS NULL OR a.next_attempt_at<=CURRENT_TIMESTAMP)))
- AND NOT EXISTS(
-   SELECT 1 FROM gutenberg_published_editions e
-   WHERE e.gutenberg_id=s.gutenberg_id
-     AND e.publication_status IN ('staged','approved','published')
- )
-ORDER BY s.gutenberg_id LIMIT 1`;
 
 export function validateD1SourceCandidate(row: EligibleD1Source): void {
   if (!Number.isSafeInteger(row.gutenberg_id) || row.gutenberg_id<1 ||
@@ -139,7 +119,7 @@ async function deterministicBookUuid(id: number): Promise<string> {
 }
 
 async function withArchiveLock<T>(
-  db: D1Database, bucket: PrivateArchiveBucket, fn: () => Promise<T>,
+  db: D1Database, fn: () => Promise<T>,
 ): Promise<T> {
   const owner = crypto.randomUUID();
   // SQLite's conditional upsert is atomic: only one invocation owns this
@@ -154,7 +134,7 @@ async function withArchiveLock<T>(
   if (!acquired.success) throw new Error("D1 publisher lease acquisition failed");
   if (acquired.meta?.changes !== 1) throw new ArchiveWriterBusyError();
   try {
-    await assertBucketHasCapacity(bucket,64);
+    // Each immutable write already checks the whole bucket immediately before put.
     return await fn();
   } finally {
     // Owner-match prevents an expired invocation from releasing its successor.
@@ -279,7 +259,7 @@ export async function importOneVerifiedGutenbergToR2D1(
     const payloadHash=await archiveSha256(serialized);
     const byteCount=new TextEncoder().encode(serialized).byteLength;
 
-    const r2=await withArchiveLock(db,bucket,async()=>{
+    const r2=await withArchiveLock(db,async()=>{
       const originalKey=await saveExactOriginal(bucket,id,raw,sha);
       const reader=await writeVerifiedBookArchive(bucket,identity,chunks);
       if(reader.key!==bookArchiveKey(identity)||reader.sha256!==payloadHash ||
@@ -307,7 +287,7 @@ export async function importOneVerifiedGutenbergToR2D1(
         (gutenberg_id,attempt_count,status,last_attempt_at,last_error)
         VALUES (?,1,'published',CURRENT_TIMESTAMP,NULL)
         ON CONFLICT(gutenberg_id) DO UPDATE SET
-          status='published',last_error=NULL,last_attempt_at=CURRENT_TIMESTAMP`)
+          status='published',attempt_count=attempt_count+1,last_error=NULL,next_attempt_at=NULL,last_attempt_at=CURRENT_TIMESTAMP`)
         .bind(id),
       db.prepare(`UPDATE gutenberg_catalog_pipeline_state
         SET published_count=published_count+1,updated_at=CURRENT_TIMESTAMP
@@ -323,6 +303,9 @@ export async function importOneVerifiedGutenbergToR2D1(
     // An ordinary overlapping cron invocation is not a failed manuscript.
     // Leave the candidate eligible for the next minute without a rights hold.
     if(error instanceof ArchiveWriterBusyError)return "idle";
+    // A quota outage is infrastructure trouble, not a failed manuscript.
+    if(error instanceof R2StorageStoppedError ||
+       /D1_ERROR|daily row (read|write) limit|too many subrequests|Supabase duplicate check unavailable/i.test(String(error))) throw error;
     await markImportFailure(db,id,error);
     console.error("[gutenberg-d1-import] safe import held/retry",id,
       error instanceof Error?error.message:"unknown");
