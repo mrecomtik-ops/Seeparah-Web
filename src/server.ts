@@ -360,6 +360,13 @@ export default {
         break;
       case "legacy-archive":
         ctx.waitUntil(runScheduledLegacyArchiveRepair());
+        // Use a non-import slot so catalogue maintenance cannot consume the
+        // publication job's subrequest budget. Leave the retention slot alone.
+        if ([0, 35].includes(new Date(controller.scheduledTime).getUTCMinutes())) {
+          ctx.waitUntil(import("./lib/gutenberg-snapshot.server")
+            .then(({refreshGutenbergSnapshot}) => refreshGutenbergSnapshot(env))
+            .catch(error => console.error("[gutenberg-snapshot] refresh failed", String(error))));
+        }
         break;
       case "cover-cache":
         ctx.waitUntil(runScheduledVerifiedCoverCache());

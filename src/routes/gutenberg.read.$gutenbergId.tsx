@@ -54,6 +54,11 @@ function GutenbergD1Reader() {
         ) : edition.isError ? (
           <div role="alert" className="space-y-3 rounded-xl border border-border p-8">
             <p>{edition.error?.message}</p>
+            {/^[1-9][0-9]{0,6}$/u.test(gutenbergId) && (
+              <a className="mr-5 inline-block font-semibold underline" href={"https://www.gutenberg.org/ebooks/" + gutenbergId}>
+                Open the original on Project Gutenberg
+              </a>
+            )}
             <button type="button" onClick={() => edition.refetch()}
               className="rounded-lg border px-4 py-2 hover:bg-secondary">Try again</button>
           </div>

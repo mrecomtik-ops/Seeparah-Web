@@ -1,3 +1,4 @@
+import { readGutenbergSnapshot, freshSnapshot, snapshotPage } from "./gutenberg-snapshot.server";
 /**
  * Public reader for separately VERIFIED Gutenberg editions held in private
  * R2 with publication metadata in Cloudflare D1.
@@ -184,6 +185,8 @@ export async function serveD1PublishedCount(env: unknown): Promise<Response> {
     if (!result || !Number.isSafeInteger(result.total)) throw new Error("Invalid count");
     return json({ publishedGutenbergEditions: result.total });
   } catch {
+    const copy = await readGutenbergSnapshot(env);
+    if (copy) return json({publishedGutenbergEditions:copy.rows.length, snapshotAt:new Date(copy.at).toISOString()});
     return json({ error: "Published Gutenberg count unavailable" }, 503);
   }
 }
@@ -195,6 +198,13 @@ export async function serveD1PublishedCount(env: unknown): Promise<Response> {
 export async function serveD1PublishedRecent(env: unknown): Promise<Response> {
   const db=(env as Bindings|null)?.SEEPARAH_GUTENBERG_CATALOG;
   if(!db) return json({error:"Gutenberg edition feed unavailable"},503);
+  const copy = await readGutenbergSnapshot(env);
+  const recentFromCopy = () => {
+    if (!copy) return json({error:"Verified Gutenberg books temporarily unavailable"},503);
+    const {total,items,snapshotAt} = snapshotPage(copy, {page:1,search:"",language:null,sort:"recent"},12);
+    return json({total,items,snapshotAt});
+  };
+  if (copy && freshSnapshot(copy)) return recentFromCopy();
   try {
     const qualified=`FROM gutenberg_published_editions e
       JOIN gutenberg_catalog_sources s USING(gutenberg_id)
@@ -223,6 +233,6 @@ export async function serveD1PublishedRecent(env: unknown): Promise<Response> {
   } catch(error) {
     console.error("[gutenberg-d1-library] latest verified editions unavailable",
       error instanceof Error?error.message:"unknown");
-    return json({error:"Verified Gutenberg books temporarily unavailable"},503);
+    return recentFromCopy();
   }
 }

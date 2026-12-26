@@ -17,6 +17,7 @@ type PublishedPage = {
   total: number;
   hasMore: boolean;
   items: PublishedBook[];
+  snapshotAt?: string;
 };
 const searchSchema = z.object({
   q: z.string().max(80).optional(),
@@ -63,6 +64,7 @@ function PublishedGutenbergPage() {
     queryKey: ["verified-gutenberg-published", query, page, sort],
     queryFn: () => fetchPublishedPage(query, page, sort),
     staleTime: 60_000,
+    retry: 1,
     refetchOnWindowFocus: true,
   });
   const data = published.data;
@@ -88,6 +90,9 @@ function PublishedGutenbergPage() {
             <p className="text-sm font-medium" aria-live="polite">
               {data.total.toLocaleString()} {data.total===1?"published book":"published books"}{query?" matching your search":""}
             </p>
+          )}
+          {data?.snapshotAt && (
+            <p className="text-xs text-muted-foreground">Catalogue as of {new Date(data.snapshotAt).toLocaleString()}. Each book is checked again when opened.</p>
           )}
         </header>
         <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
@@ -138,7 +143,8 @@ function PublishedGutenbergPage() {
           <div role="status" className="rounded-xl border border-border p-6 text-sm text-muted-foreground">Loading published books…</div>
         ) : published.isError ? (
           <div role="alert" className="rounded-xl border border-destructive/30 p-6">
-            <p className="text-sm">Published Gutenberg books couldn't be loaded. Your existing books are unaffected.</p>
+            <p className="text-sm">The published list is temporarily unavailable. You can still browse the source catalogue or return to the main library.</p>
+            <Link to="/gutenberg" className="mr-5 inline-block text-sm font-semibold underline">Browse source catalogue</Link>
             <button type="button" onClick={()=>void published.refetch()} className="mt-3 min-h-11 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground">Try again</button>
           </div>
         ) : data?.items.length===0 ? (

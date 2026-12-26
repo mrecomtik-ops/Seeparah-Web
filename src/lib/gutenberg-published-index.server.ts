@@ -1,3 +1,4 @@
+import { readGutenbergSnapshot, freshSnapshot, snapshotPage } from "./gutenberg-snapshot.server";
 /**
  * Independent publicly browsable Seeparah Gutenberg publication index.
  * Only D1 published, rights-reviewed, checksum-backed archive records are
@@ -130,6 +131,10 @@ export async function servePublishedGutenbergIndex(
   }
   const db = (env as Env | null)?.SEEPARAH_GUTENBERG_CATALOG;
   if (!db) return json({ error: "Published Gutenberg library unavailable" }, 503);
+  const snapshot = await readGutenbergSnapshot(env);
+  if (snapshot && freshSnapshot(snapshot)) {
+    return json(snapshotPage(snapshot, params, GUTENBERG_PUBLISHED_PAGE_SIZE));
+  }
   try {
     const sql = publishedIndexSql(params);
     const count = await db.prepare(sql.count).bind(...sql.binds)
@@ -154,6 +159,7 @@ export async function servePublishedGutenbergIndex(
   } catch (error) {
     console.error("[gutenberg-published-index] unavailable",
       error instanceof Error ? error.message : "unknown");
+    if (snapshot) return json(snapshotPage(snapshot, params, GUTENBERG_PUBLISHED_PAGE_SIZE));
     return json({ error: "Published Gutenberg library temporarily unavailable" }, 503);
   }
 }
