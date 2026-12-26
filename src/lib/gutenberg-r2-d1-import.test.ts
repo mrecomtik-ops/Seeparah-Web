@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sliceGutenbergExactText, validateD1SourceCandidate } from "./admin/gutenberg-r2-d1-import.server";
+import { sliceGutenbergExactText, validateD1SourceCandidate, validateGutenbergSourceHeading } from "./admin/gutenberg-r2-d1-import.server";
 
 const approved={
   gutenberg_id:1,
@@ -27,6 +27,17 @@ describe("Gutenberg Free R2+D1 importer safety",()=>{
     expect(()=>validateD1SourceCandidate({...approved,author_death_year:1970})).toThrow();
     expect(()=>validateD1SourceCandidate({...approved,languages:'["fr"]'})).toThrow();
     expect(()=>validateD1SourceCandidate({...approved,gutenberg_id:-1})).toThrow();
+  });
+  it("flags actual contributor credits and modern notices in the manuscript header",()=>{
+    for (const line of ["  Translated by Someone", "TRANSLATOR: Jane", "Editor: A. B.",
+      "Translation by Jean", "Adapted by J", "Edited by Joe", "Copyright (c) 1950",
+      "Copyright 1998", "© 2026", "Copyright © 2005"]) {
+      expect(()=>validateGutenbergSourceHeading("Title\r\n"+line+"\r\n")).toThrow(/manual review/);
+    }
+    for (const line of ["The Editor's Memoirs", "Copyright 1900", "Original title",
+      "He was translated by the narrator.", "Copyright laws may change."]) {
+      expect(()=>validateGutenbergSourceHeading(line)).not.toThrow();
+    }
   });
   it("preserves original Unicode code points and every character boundary",()=>{
     const text="Chapter One\n"+("A test — هاي हिंदी 中文\n".repeat(500));

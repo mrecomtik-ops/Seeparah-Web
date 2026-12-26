@@ -75,6 +75,16 @@ export function validateD1SourceCandidate(row: EligibleD1Source): void {
   }
 }
 
+// A catalogue can omit edition-specific contributors or rights notices.
+// Restrict this check to the opening material, never change the source.
+export function validateGutenbergSourceHeading(raw: string): void {
+  const heading = raw.slice(0,8000);
+  if (/^[ \t]*(?:(?:translated by|translation by|adapted by|edited by)\b|(?:translator|editor)[ \t]*:)/imu.test(heading) ||
+      /(?:\bcopyright\b|©)\s*(?:(?:\(c\)|©)\s*)?(?:19[5-9]\d|20\d{2})\b/iu.test(heading)) {
+    throw new Error("Modern contributor or copyright source notice requires manual review");
+  }
+}
+
 export function sliceGutenbergExactText(body: string): ArchivedChunk[] {
   if (typeof body!=="string" || body.length<180 || 
       new TextEncoder().encode(body).byteLength>MAX_SOURCE_BYTES) {
@@ -240,13 +250,7 @@ export async function importOneVerifiedGutenbergToR2D1(
       throw new Error("Original Gutenberg ebook ID does not match source identity");
     }
     const body=extractGutenbergBody(raw);
-    // A cataloguing omission must not silently certify a newly translated,
-    // modernized or republished edition with a separate living contributor.
-    const heading=raw.slice(0,8000);
-    if(/^\\s*(?:translated by|translator:|translation by|adapted by|editor:|edited by)\\b/imu.test(heading) ||
-       /\\b(?:copyright|©)\\s*(?:\\(c\\)\\s*)?(?:19[5-9]\\d|20\\d{2})\\b/iu.test(heading)) {
-      throw new Error("Modern contributor or copyright source notice requires manual review");
-    }
+    validateGutenbergSourceHeading(raw);
     const chunks=sliceGutenbergExactText(body);
     const sha=await sha256Bytes(rawBytes);
     const bookId=await deterministicBookUuid(id);
