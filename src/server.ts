@@ -33,9 +33,7 @@ async function runScheduledGutenbergWork(env: unknown): Promise<void> {
   // its full manuscript goes to private R2, reviewed metadata to D1.
   // No rights determination is inferred from mere catalogue presence.
   try {
-    // One compact partial index prevents the minute-level importer from
-    // repeatedly scanning 78k records on Cloudflare D1 Free. Retried after
-    // midnight UTC if today's daily row-read quota was already exceeded.
+    // Initialize the pending queue, then reconcile it once per UTC day.
     const { ensureGutenbergVerifiedCandidateIndex } = await import(
       "./lib/admin/gutenberg-d1-query-index.server");
     await ensureGutenbergVerifiedCandidateIndex(env);
@@ -362,6 +360,13 @@ export default {
         break;
       case "legacy-archive":
         ctx.waitUntil(runScheduledLegacyArchiveRepair());
+        // Use a non-import slot so catalogue maintenance cannot consume the
+        // publication job's subrequest budget. Leave the retention slot alone.
+        if ([0, 35].includes(new Date(controller.scheduledTime).getUTCMinutes())) {
+          ctx.waitUntil(import("./lib/gutenberg-snapshot.server")
+            .then(({refreshGutenbergSnapshot}) => refreshGutenbergSnapshot(env))
+            .catch(error => console.error("[gutenberg-snapshot] refresh failed", String(error))));
+        }
         break;
       case "cover-cache":
         ctx.waitUntil(runScheduledVerifiedCoverCache());

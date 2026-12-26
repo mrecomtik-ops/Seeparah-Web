@@ -256,6 +256,11 @@ async function commitReview(
       reviewed_at=CURRENT_TIMESTAMP
       WHERE gutenberg_id=? AND rights_status='unreviewed'`)
       .bind(outcome.evidence,outcome.deathYear,id));
+    inserts.push(db.prepare(`INSERT INTO gutenberg_d1_import_attempts
+      (gutenberg_id,attempt_count,status)
+      SELECT gutenberg_id,0,'queued' FROM gutenberg_catalog_sources
+      WHERE gutenberg_id=? AND rights_status='verified'
+      ON CONFLICT(gutenberg_id) DO NOTHING`).bind(id));
   }else if(advance){
     inserts.push(db.prepare(`UPDATE gutenberg_catalog_sources SET
       rights_status='hold',rights_evidence=?,reviewed_at=CURRENT_TIMESTAMP
