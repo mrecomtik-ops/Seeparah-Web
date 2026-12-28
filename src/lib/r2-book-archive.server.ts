@@ -111,7 +111,8 @@ export async function writeVerifiedBookArchive(
   identity: EditionIdentity,
   rows: ArchivedChunk[],
   accountReportedBytes = 0,
-): Promise<{ key: string; sha256: string; chunks: number }> {
+  source?: { gutenbergId: number; text: string; hash: string },
+): Promise<{ key: string; sha256: string; chunks: number; sourceKey?: string }> {
   const archive = parseBookArchive({
     schema: R2_BOOK_ARCHIVE_SCHEMA,
     book_id: identity.bookId,
@@ -128,12 +129,48 @@ export async function writeVerifiedBookArchive(
   if (previous) {
     const priorHash = await archiveSha256(await previous.text());
     if (priorHash !== sha256) throw new Error("R2 archive already exists with different bytes");
-  } else {
-    // Check a fresh, entire bucket listing before every immutable write.
-    // A bad/partial listing, non-Standard usage or >=95% budget fails closed.
-    await assertBucketHasCapacity(
-      bucket, new TextEncoder().encode(payload).byteLength, accountReportedBytes,
-    );
+  }
+  // A publisher lease covers both immutable objects. Count missing files
+  // together before either put, including both metadata allowances.
+  const encoder = new TextEncoder();
+  let bytes = previous ? 0 : encoder.encode(payload).byteLength;
+  let count = previous ? 0 : 1;
+  let sourceKey: string | undefined;
+  let missingSource = false;
+  if (source) {
+    const { gutenbergId, text, hash } = source;
+    if (!Number.isSafeInteger(gutenbergId) || gutenbergId < 1 || !text ||
+        !SHA256.test(hash) || await archiveSha256(text) !== hash) {
+      throw new Error("Invalid original Gutenberg source");
+    }
+    sourceKey = `gutenberg-sources/d1/${gutenbergId}/pg${gutenbergId}-${hash.slice(0,12)}.txt`;
+    const prior = await bucket.get(sourceKey);
+    if (prior) {
+      if (await archiveSha256(await prior.text()) !== hash) {
+        throw new Error("Previously archived source differs from current original");
+      }
+    } else {
+      missingSource = true;
+      bytes += encoder.encode(text).byteLength;
+      count++;
+    }
+  }
+  if (count) await assertBucketHasCapacity(bucket, bytes, accountReportedBytes, count);
+  if (source && sourceKey) {
+    if (missingSource) {
+      const result = await bucket.put(sourceKey, source.text, {
+        httpMetadata: { contentType: "text/plain; charset=utf-8" },
+        customMetadata: { sha256: source.hash },
+        onlyIf: { etagDoesNotMatch: "*" },
+      });
+      if (!result) throw new Error("Original source appeared concurrently; retry");
+    }
+    const actual = await bucket.get(sourceKey);
+    if (!actual || await archiveSha256(await actual.text()) !== source.hash) {
+      throw new Error("Original Gutenberg source R2 readback checksum failed");
+    }
+  }
+  if (!previous) {
     const inserted = await bucket.put(key, payload, {
       httpMetadata: { contentType: "application/json" },
       customMetadata: { sha256, schema: R2_BOOK_ARCHIVE_SCHEMA },
@@ -147,7 +184,7 @@ export async function writeVerifiedBookArchive(
   if (!check || await archiveSha256(await check.text()) !== sha256) {
     throw new Error("R2 archive readback checksum mismatch");
   }
-  return { key, sha256, chunks: archive.chunks.length };
+  return { key, sha256, chunks: archive.chunks.length, ...(sourceKey ? { sourceKey } : {}) };
 }
 
 /** Activation is an explicit post-QA step; migration does NOT call this. */

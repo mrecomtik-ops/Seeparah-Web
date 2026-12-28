@@ -8,16 +8,16 @@ Production Supabase Free is read-only at ~1.57 GB of database content, with book
 
 The migration is **not** the same as automatically importing all 78,518 Gutenberg inventory records. Those are metadata candidates, not validated, rights-reviewed, complete Seeparah editions. Keep source authentication, rights checks, TOC quality and publication gates.
 
-## Activated R2 and 95% free-allowance cutoff (1 December 2026)
+## Activated R2 and storage budget (28 December 2026)
 
 - [x] Owner enabled R2 in Seeparah's connected Cloudflare account.
 - [x] Created private **Standard** bucket `seeparah-book-archive`; API confirmed r2.dev **disabled**, zero custom domains, and no other R2 buckets.
 - [x] Cloudflare account-level metrics currently report **0 bytes** across all classes and states (before any upload).
-- [x] Upload code now enforces **95%** of R2 Standard's published **10 GB-month free allowance**, i.e. a conservative `9,500,000,000`-byte instantaneous budget including reserved per-object metadata overhead. This is a *storage* policy, not a strict spending guarantee. If the next book or activation marker would reach or exceed the threshold, the Worker rejects the write. A failed, malformed, incomplete or excessively large usage scan also blocks writes.
+- [x] Upload code now enforces the full capacity of R2 Standard's published **10 GB-month free allowance**, i.e. a conservative `10,000,000,000`-byte instantaneous budget including reserved per-object metadata overhead. This is a *storage* policy, not a strict spending guarantee. If the next book or activation marker would exceed the threshold, the Worker rejects the write. A failed, malformed, incomplete or excessively large usage scan also blocks writes.
 - [x] The Worker queries Cloudflare's **account-level** R2 bucket list and storage metrics before migration, requires only the dedicated Standard bucket and refuses Infrequent Access. It then counts **all objects** in that bucket, not just Seeparah book keys, immediately before each PUT. The live bucket count compensates for delayed Cloudflare account metrics. Concurrent migration requests are serialized by a conditional R2 lock. A crashed run leaves the lock in place (fail-closed).
 - [ ] The owner must set secure secrets for the separate Worker: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, long random `MIGRATION_ADMIN_TOKEN`, and a **read-only** Cloudflare `R2_USAGE_API_TOKEN` able to GET `/r2/buckets` and `/r2/metrics`. The Wrangler configuration carries `R2_ACCOUNT_ID` as nonsecret config. Do not expose these tokens in GitHub or browser JavaScript.
 - [ ] After verifying the secrets and account usage, deploy and separately test the migration Worker. **No secret, incomplete metrics, or a second bucket = no R2 uploads**.
-- [ ] Review Cloudflare Billing → Billable Usage and alerts. R2 free usage has three separate dimensions: **10 GB-month storage**, **1 million Class A**, and **10 million Class B** operations/month. The 95% byte guard does not cap API operation fees, other Cloudflare charges, or uploads performed outside this Worker. Check usage regularly, use serial imports, and keep the account to this single bucket unless the guard is redesigned.
+- [ ] Review Cloudflare Billing → Billable Usage and alerts. R2 free usage has three separate dimensions: **10 GB-month storage**, **1 million Class A**, and **10 million Class B** operations/month. The storage guard does not cap API operation fees, other Cloudflare charges, or uploads performed outside this Worker. Check usage regularly, use serial imports, and keep the account to this single bucket unless the guard is redesigned.
 - [ ] Never manually clear the R2 lock merely to bypass storage restrictions. After an interrupted Worker, investigate it, verify no active upload and object integrity, then release the stale lock through an explicitly audited operator procedure.
 
 ## Prerequisite: safe pilot deployment
@@ -71,3 +71,5 @@ Only when Supabase reports writable state and the R2 reader is tested:
 
 Cloudflare Docs: https://developers.cloudflare.com/r2/get-started/workers-api/
 Supabase recovery: https://supabase.com/docs/guides/platform/database-size
+
+The D1 publisher scans up to 40 R2 pages once per leased book pair. It budgets only missing objects, reserves 2,048 bytes per object and verifies both readbacks before publication. An incomplete scan blocks new writes without consuming a manuscript attempt.

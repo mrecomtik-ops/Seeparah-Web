@@ -7,7 +7,7 @@
  * until separately approved R2 activation markers are added after QA.
  *
  * This task does not publish Gutenberg records, delete Postgres chunks, or
- * bypass rights/source validation. The 95% limit is checked before ALL puts.
+ * bypass rights/source validation. The storage limit is checked before ALL puts.
  */
 import {
   writeVerifiedBookArchive,
@@ -97,7 +97,7 @@ async function withExclusiveMirror<T>(
   work: () => Promise<T>,
 ): Promise<T> {
   const nonce = crypto.randomUUID();
-  // Every lock write also counts against the account's 95% storage budget.
+  // Every lock write also counts against the account's storage budget.
   await assertBucketHasCapacity(bucket, 64);
   const lock = await bucket.put(LOCK_KEY, nonce, {
     onlyIf: { etagDoesNotMatch: "*" },

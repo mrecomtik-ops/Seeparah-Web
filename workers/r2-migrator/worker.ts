@@ -143,7 +143,7 @@ async function checkedAccountR2Usage(env: Env): Promise<number> {
     }
   }
   if (!Number.isSafeInteger(total) || total >= R2_STOP_BYTES) {
-    throw new R2StorageStoppedError("R2 account is at the 95% stop threshold");
+    throw new R2StorageStoppedError("R2 account is at the storage stop threshold");
   }
   return total;
 }
@@ -282,7 +282,7 @@ export default {
 
     try {
       const accountBytes = await checkedAccountR2Usage(env);
-      // Before even acquiring the lock, reject at (or beyond) the 95%
+      // Before even acquiring the lock, reject at (or beyond) the storage
       // threshold, including reserve for the lock object.
       await assertBucketHasCapacity(env.SEEPARAH_BOOK_ARCHIVE, 64, accountBytes);
       return await withExclusiveR2Writer(env.SEEPARAH_BOOK_ARCHIVE, async () => {

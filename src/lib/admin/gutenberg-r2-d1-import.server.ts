@@ -12,7 +12,7 @@ import {
   type ArchivedChunk, type PrivateArchiveBucket,
 } from "@/lib/r2-book-archive.server";
 import { NEXT_SOURCE_SQL } from "./gutenberg-d1-query-index.server";
-import { assertBucketHasCapacity, R2StorageStoppedError } from "@/lib/r2-storage-quota.server";
+import { R2StorageStoppedError } from "@/lib/r2-storage-quota.server";
 import {
   extractGutenbergBody, getGutenbergAsset,
 } from "@/lib/admin/gutenberg-fast-import.server";
@@ -144,7 +144,7 @@ async function withArchiveLock<T>(
   if (!acquired.success) throw new Error("D1 publisher lease acquisition failed");
   if (acquired.meta?.changes !== 1) throw new ArchiveWriterBusyError();
   try {
-    // Each immutable write already checks the whole bucket immediately before put.
+    // Check the combined pair under this lease before either immutable write.
     return await fn();
   } finally {
     // Owner-match prevents an expired invocation from releasing its successor.
@@ -158,32 +158,6 @@ async function withArchiveLock<T>(
         error instanceof Error?error.message:"unknown");
     }
   }
-}
-
-async function saveExactOriginal(
-  bucket: PrivateArchiveBucket, gutenbergId: number, text: string,
-  hash: string,
-): Promise<string> {
-  const key=`gutenberg-sources/d1/${gutenbergId}/pg${gutenbergId}-${hash.slice(0,12)}.txt`;
-  const prior=await bucket.get(key);
-  if(prior){
-    if(await archiveSha256(await prior.text())!==hash){
-      throw new Error("Previously archived source differs from current original");
-    }
-  }else{
-    await assertBucketHasCapacity(bucket,new TextEncoder().encode(text).byteLength);
-    const result=await bucket.put(key,text,{
-      httpMetadata:{contentType:"text/plain; charset=utf-8"},
-      customMetadata:{sha256:hash},
-      onlyIf:{etagDoesNotMatch:"*"},
-    });
-    if(!result)throw new Error("Original source appeared concurrently; retry");
-  }
-  const actual=await bucket.get(key);
-  if(!actual || await archiveSha256(await actual.text())!==hash){
-    throw new Error("Original Gutenberg source R2 readback checksum failed");
-  }
-  return key;
 }
 
 async function markImportFailure(
@@ -264,8 +238,11 @@ export async function importOneVerifiedGutenbergToR2D1(
     const byteCount=new TextEncoder().encode(serialized).byteLength;
 
     const r2=await withArchiveLock(db,async()=>{
-      const originalKey=await saveExactOriginal(bucket,id,raw,sha);
-      const reader=await writeVerifiedBookArchive(bucket,identity,chunks);
+      const reader=await writeVerifiedBookArchive(bucket,identity,chunks,0,{
+        gutenbergId:id,text:raw,hash:sha,
+      });
+      const originalKey=reader.sourceKey;
+      if (!originalKey) throw new Error("Missing verified Gutenberg source key");
       if(reader.key!==bookArchiveKey(identity)||reader.sha256!==payloadHash ||
         reader.chunks!==chunks.length){
         throw new Error("Verified R2 book proof changed during import");
