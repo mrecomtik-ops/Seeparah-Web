@@ -101,15 +101,15 @@ describe("Private R2 book archive migration safety", () => {
   });
 });
 
-describe("95 percent R2 storage cutoff", () => {
-  it("rejects the next book when the bucket would reach 9.5 GB", async () => {
+describe("R2 storage cutoff", () => {
+  it("rejects the next book when the bucket would exceed 10 GB", async () => {
     const { bucket, objects } = bucketFixture();
     bucket.list = async () => ({
       objects: [{ key: "existing-large-object", size: R2_STOP_BYTES - 1000 }],
       truncated: false,
     });
     await expect(writeVerifiedBookArchive(bucket, edition, rows))
-      .rejects.toThrow(/95% storage stop/i);
+      .rejects.toThrow(/storage stop/i);
     expect(objects.has(bookArchiveKey(edition))).toBe(false);
   });
   it("refuses to upload when the usage scan cannot finish", async () => {
@@ -117,5 +117,47 @@ describe("95 percent R2 storage cutoff", () => {
     bucket.list = async () => ({ objects: [], truncated: true });
     await expect(writeVerifiedBookArchive(bucket, edition, rows))
       .rejects.toThrow(/pagination incomplete/i);
+  });
+});
+
+describe("leased Gutenberg pair", () => {
+  it("handles short pages past page 20 and resumes a partial write", async () => {
+    const { bucket, objects } = bucketFixture();
+    const text = "A source — اردو";
+    const source = { gutenbergId: 58731, text, hash: await archiveSha256(text) };
+    let scans = 0;
+    bucket.list = async ({ cursor }) => {
+      if (!cursor) scans++;
+      const page = Number(cursor ?? 0);
+      return { objects: [{key: String(page), size: 460_000_000}],
+        truncated: page < 20, cursor: String(page+1) };
+    };
+    const write = () => writeVerifiedBookArchive(bucket, edition, rows, 0, source);
+    const put = bucket.put;
+    bucket.put = async (key, value, options) => {
+      if (key === bookArchiveKey(edition)) throw new Error("interrupted");
+      return put(key, value, options);
+    };
+    await expect(write()).rejects.toThrow(/interrupted/);
+    expect(scans).toBe(1);
+    expect(objects.size).toBe(1);
+    bucket.put = put;
+    const result = await write();
+    expect(scans).toBe(2);
+    expect(objects.get(result.sourceKey!)).toBe(text);
+    expect(objects.size).toBe(2);
+    await write();
+    expect(scans).toBe(2);
+    objects.set(result.sourceKey!, "corrupt");
+    await expect(write()).rejects.toThrow(/differs/);
+  });
+  it("counts both metadata reserves before writing the first file", async () => {
+    const { bucket, objects } = bucketFixture();
+    const text = "original";
+    bucket.list = async () => ({objects:[{key:"old", size:R2_STOP_BYTES-4000}], truncated:false});
+    await expect(writeVerifiedBookArchive(bucket, edition, rows, 0, {
+      gutenbergId: 5, text, hash: await archiveSha256(text),
+    })).rejects.toThrow(/storage stop/);
+    expect(objects.size).toBe(0);
   });
 });
